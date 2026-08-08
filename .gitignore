@@ -1,0 +1,31 @@
+# Secrets — nothing below this line ever enters history.
+.env
+.env.*
+*.key
+credentials.json
+
+# Data. Trajectories are large and regenerable; exemplars are not.
+data/*.jsonl
+!data/exemplars/*.jsonl
+
+# Model artifacts
+adapters/
+checkpoints/
+*.safetensors
+*.gguf
+
+# Results: commit the CSV/JSON, not the raw logs
+results/raw/
+wandb/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
