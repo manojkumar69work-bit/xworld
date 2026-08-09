@@ -40,16 +40,27 @@ def test_splits_share_no_entities():
     assert all(has_valid_solution(t) for t in generate(seed=1, n=100, split="test"))
 
 
-@pytest.mark.xfail(reason="not built yet", raises=NotImplementedError, strict=True)
 def test_world_is_deterministic_and_isolated():
-    """RL and eval both depend on this. If it breaks, every comparison is noise."""
+    """RL and eval both depend on this. If it breaks, every comparison is noise.
+
+    The mutation below is asserted to actually land. The original draft of this test rolled back
+    a version that the policy refuses, so `hash()` was unchanged *because nothing happened* —
+    the test passed while proving nothing about isolation. Any test of a restore must first
+    prove there was something to restore from.
+    """
     assert World(seed=1).hash() == World(seed=1).hash()
+    assert World(seed=1).hash() != World(seed=2).hash()
+
     w = World(seed=1)
     before = w.hash()
-    w.step({"name": "rollback_deploy", "arguments": {"service_id": 4, "to_version": "v1.8.2",
-                                                     "reason": "determinism check"}})
+    scaled = w.step({"name": "scale_service",
+                     "arguments": {"service_id": 5, "replicas": 9, "reason": "determinism check"}})
+    assert scaled["ok"], scaled
+    assert w.hash() != before, "the write must actually mutate state, or this proves nothing"
+
     w.reset(seed=1)
     assert w.hash() == before
+    assert w.diff() == []
 
 
 # ── helpers to implement alongside the modules above ──────────────────────────────────────

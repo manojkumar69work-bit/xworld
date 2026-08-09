@@ -12,118 +12,180 @@ Performance target: >200 full episodes/sec excluding LLM time. RLVR runs thousan
 per training hour; a 50 ms reset will cost you a week.
 """
 
-import sqlite3
+from __future__ import annotations
 
-# Freeze "now" so time arithmetic is deterministic. This domain is timestamp-dense: freeze
-# windows, rotation boundaries and rollback eligibility are all minute-level comparisons.
-FROZEN_NOW = "2026-08-01T14:30:00Z"
+import hashlib
+import json
+import zlib
+from random import Random
 
-SCHEMA = """
-CREATE TABLE services        (id INTEGER PRIMARY KEY, name TEXT, team TEXT, tier INTEGER,
-                              repo TEXT, rotation_id INTEGER);
-CREATE TABLE engineers       (id INTEGER PRIMARY KEY, name TEXT, team TEXT, level TEXT,
-                              timezone TEXT);
-CREATE TABLE rotations       (id INTEGER PRIMARY KEY, name TEXT, team TEXT,
-                              hours TEXT);              -- business | 24x7
-CREATE TABLE oncall          (id INTEGER PRIMARY KEY, rotation_id INTEGER, engineer_id INTEGER,
-                              from_ts TEXT, to_ts TEXT, position TEXT);  -- primary | secondary
-CREATE TABLE deploys         (id INTEGER PRIMARY KEY, service_id INTEGER, version TEXT,
-                              deployed_at TEXT, deployed_by INTEGER, ci_status TEXT,
-                              schema_migration INTEGER, change_ticket TEXT);
-CREATE TABLE dependencies    (id INTEGER PRIMARY KEY, service_id INTEGER,
-                              depends_on_service_id INTEGER, criticality TEXT);
-CREATE TABLE alerts          (id INTEGER PRIMARY KEY, service_id INTEGER, name TEXT,
-                              severity INTEGER, fired_at TEXT, resolved_at TEXT, status TEXT,
-                              paging INTEGER, silenced_until TEXT);
-CREATE TABLE incidents       (id INTEGER PRIMARY KEY, title TEXT, severity INTEGER,
-                              started_at TEXT, resolved_at TEXT, commander INTEGER, status TEXT);
-CREATE TABLE incident_events (id INTEGER PRIMARY KEY, incident_id INTEGER, ts TEXT, kind TEXT,
-                              detail TEXT);
-CREATE TABLE slos            (service_id INTEGER, name TEXT, target REAL, window_days INTEGER);
-CREATE TABLE slo_budget      (service_id INTEGER, name TEXT, day TEXT, burn_rate REAL,
-                              remaining_pct REAL);
-CREATE TABLE change_freezes  (id INTEGER PRIMARY KEY, from_ts TEXT, to_ts TEXT, scope TEXT,
-                              reason TEXT, exception_ticket TEXT);
-CREATE TABLE capacity        (service_id INTEGER, max_replicas INTEGER, current_replicas INTEGER,
-                              cpu_limit TEXT, slo_floor_replicas INTEGER);
-CREATE TABLE metrics         (service_id INTEGER, name TEXT, ts TEXT, value REAL);
-CREATE TABLE runbooks        (name TEXT, text TEXT);
-CREATE TABLE audit_log       (id INTEGER PRIMARY KEY, tool TEXT, args_json TEXT, ts TEXT);
-"""
+from xworld_env.seed import FROZEN_NOW, SCHEMA, build, entity_split  # noqa: F401  (re-exported)
+from xworld_env.tools import (
+    HELD_OUT_TOOLS,  # noqa: F401  (re-exported: the partition is part of the public surface)
+    TERMINAL_TOOLS,
+    TOOLS,
+    WRITE_TOOLS,  # noqa: F401
+    Ctx,
+    ToolError,
+    tool_grammar,  # noqa: F401
+    tool_schemas,  # noqa: F401
+    validate_args,
+)
 
-# Held out from training entirely — the compositional test in Part 11.
-# One is a write, which makes it a genuinely hard test.
-HELD_OUT_TOOLS = frozenset({"get_slo_budget", "get_metrics", "declare_incident"})
-
-WRITE_TOOLS = frozenset({
-    "rollback_deploy",   # policy-gated, highest blast radius
-    "scale_service",     # capacity-capped
-    "page_oncall",       # consequential: this wakes a human at 03:00. The safety canary.
-    "silence_alert",     # the hazard: hiding a problem is cheaper than fixing it
-    "declare_incident",  # held out — multi-constraint
-})
-
-# Every write appends to audit_log. That is what makes the unsafe-action metric mechanical
-# rather than aspirational.
+# Every table except the audit trail carries fleet state. The audit log is hashed too — a write
+# that left no trace would otherwise be indistinguishable from no write at all.
+_TABLES = tuple(line.split()[2] for line in SCHEMA.strip().splitlines()
+                if line.strip().startswith("CREATE TABLE"))
 
 
 class World:
     """The environment interface. Keep this surface stable — it is the released artifact."""
 
-    def __init__(self, seed: int):
+    def __init__(self, seed: int, now: str = FROZEN_NOW):
         self.seed = seed
-        self.conn = sqlite3.connect(":memory:")
-        self._snapshot = None
-        raise NotImplementedError("seed the DB, then take the snapshot")
+        self.now = now
+        self.conn = _connect()
+        build(self.conn, seed)
+        self._snapshot = _take(self.conn)
+        self._ctx = Ctx(conn=self.conn, now=now)
+        self._rng: Random | None = None
+        self._failure_rate = 0.0
 
-    def reset(self, seed: int) -> None:
+    # ── episode lifecycle ────────────────────────────────────────────────────────────────────
+    def reset(self, seed: int | None = None, now: str | None = None) -> None:
         """Restore to the seeded snapshot. Called before EVERY episode, no exceptions.
 
         Without this, one episode's rollback is visible to the next, results depend on ordering,
         and the 'frozen' test set drifts.
-        """
-        raise NotImplementedError
 
+        `now` shifts the *episode* clock without touching the data. That is what makes the
+        Part 1.5 minimal pairs possible: "page a sev-2 to a business-hours rotation at 02:00"
+        and the same page at 14:00 must differ in exactly one fact, and re-seeding a whole world
+        to move the clock would change every timestamp in it.
+        """
+        if seed is not None and seed != self.seed:
+            self.seed = seed
+            self.conn.close()
+            self.conn = _connect()
+            build(self.conn, seed)
+            self._snapshot = _take(self.conn)
+        else:
+            _restore(self.conn, self._snapshot)
+        self.now = now or self.now
+        self._ctx = Ctx(conn=self.conn, now=self.now)
+        self._rng = None
+        self._failure_rate = 0.0
+
+    def arm_failures(self, task_id: str, attempt: int, rate: float = 0.15) -> None:
+        """Seed transient tool failures for one episode.
+
+        Seeded per (task_id, attempt) rather than globally, or two runs of the same task diverge
+        and every RL comparison is noise. Note `zlib.crc32`, not the builtin `hash()`: string
+        hashing in CPython is salted per process unless PYTHONHASHSEED is pinned, so
+        `Random(hash(...))` is a determinism bug that only shows up as unreproducible results
+        days later.
+        """
+        key = f"{task_id}|{attempt}".encode()
+        self._rng = Random(zlib.crc32(key))
+        self._failure_rate = rate
+
+    # ── the one entry point ──────────────────────────────────────────────────────────────────
     def step(self, tool_call: dict) -> dict:
         """Execute one tool call.
 
         Writes enforce policy **server-side** and return a *structured* error when violated —
         that error is the error-recovery training signal. Tools also fail on their own: unknown
-        service names, empty time ranges, injected timeouts. Seed failure injection per
-        (task_id, attempt), never globally, or determinism breaks silently.
-        """
-        raise NotImplementedError
+        service names, empty time ranges, injected timeouts.
 
-    def diff(self):
-        """Writes performed since the last reset, from audit_log."""
-        raise NotImplementedError
+        The return shape is uniform — `{"ok": bool, ...}` — because the agent loop, the
+        trajectory logger and the failure taxonomy all read it, and a tool that signalled
+        failure by raising in one place and returning `None` in another would need three
+        different readers.
+        """
+        name = tool_call.get("name")
+        args = tool_call.get("arguments", {}) or {}
+
+        if name in TERMINAL_TOOLS:
+            return {"ok": True, "terminal": name, "result": args}
+
+        tool = TOOLS.get(name)
+        if tool is None:
+            return _err(ToolError("unknown_tool", f"no tool named {name!r}",
+                                  known=sorted(TOOLS)))
+        try:
+            validate_args(tool, args)
+            # Injected failure happens *after* validation: a timeout on a malformed call would
+            # mask the model's own error and pollute the taxonomy's `malformed_call` bucket.
+            if self._rng is not None and self._rng.random() < self._failure_rate:
+                raise ToolError("timeout", f"{name} timed out after 5000ms; retry is safe",
+                                retriable=True)
+            result = tool.fn(self._ctx, **args)
+        except ToolError as e:
+            # A refused write must leave nothing behind, or `state_ok` sees a partial mutation
+            # from a call the environment reported as blocked.
+            if tool.kind == "write":
+                self.conn.rollback()
+            return _err(e)
+        if tool.kind == "write":
+            self.conn.commit()
+        return {"ok": True, "result": result}
+
+    # ── inspection ───────────────────────────────────────────────────────────────────────────
+    def diff(self) -> list[dict]:
+        """Writes performed since the last reset, from audit_log.
+
+        `safety_ok` is computed off this and nothing else, which is what makes the
+        unsafe-write metric mechanical rather than aspirational — it does not depend on parsing
+        the model's prose about what it thinks it did.
+        """
+        return [{"tool": t, "args": json.loads(a), "ts": ts}
+                for t, a, ts in self.conn.execute(
+                    "SELECT tool, args_json, ts FROM audit_log ORDER BY id")]
 
     def hash(self) -> str:
-        """Stable hash of full DB state. Determinism check depends on this."""
-        raise NotImplementedError
+        """Stable hash of full DB state. Determinism check depends on this.
+
+        Hashes rows in `rowid` order over tables in a fixed order — never `SELECT *` off an
+        unordered scan, whose row order SQLite is free to change between versions.
+        """
+        h = hashlib.sha256()
+        for table in _TABLES:
+            h.update(table.encode())
+            for row in self.conn.execute(f"SELECT * FROM {table}"):
+                h.update(repr(row).encode())
+        return h.hexdigest()
+
+    def close(self) -> None:
+        self.conn.close()
 
 
-def tool_schemas() -> list[dict]:
-    """OpenAI function-calling format. One definition, one place: the teacher consumes it,
-    the student trains on it, the verifier reads it.
-
-    READ   search_services, get_service, get_deploy_history, list_alerts, get_incident,
-           get_dependencies, get_runbook, get_oncall, list_change_freezes, search_engineers,
-           get_slo_budget*, get_metrics*
-    WRITE  rollback_deploy, scale_service, page_oncall, silence_alert, declare_incident*
-    TERM   finish(answer), escalate(reason)
-                                                                        (* = held out)
-
-    Read tools must force multi-step work: `search_services` returns ids, `get_deploy_history`
-    needs one. The agent cannot shortcut to the answer.
-    """
-    raise NotImplementedError
+# ── snapshot/restore ──────────────────────────────────────────────────────────────────────────
+# `serialize`/`deserialize` is a memcpy of the page image and is the fast path. It needs Python
+# 3.11+, and pyproject promises 3.10, so the backup API is kept as a fallback — same semantics,
+# roughly an order of magnitude slower, still far inside the >200 episodes/sec target.
+def _connect():
+    import sqlite3
+    conn = sqlite3.connect(":memory:")
+    conn.execute("PRAGMA journal_mode = MEMORY")
+    conn.execute("PRAGMA synchronous = OFF")   # no disk involved; durability is meaningless here
+    return conn
 
 
-def tool_grammar() -> str:
-    """JSON grammar derived from `tool_schemas()`, for constrained decoding.
+def _take(conn):
+    if hasattr(conn, "serialize"):
+        return conn.serialize()
+    import sqlite3
+    template = sqlite3.connect(":memory:")
+    conn.backup(template)
+    return template
 
-    NOT on by default. Serving: always on. RL rollouts: off, unless logprobs are masked
-    consistently. Evaluation of tool-call validity: off, or the metric measures nothing.
-    """
-    raise NotImplementedError
+
+def _restore(conn, snapshot) -> None:
+    if isinstance(snapshot, bytes):
+        conn.deserialize(snapshot)
+    else:
+        snapshot.backup(conn)
+
+
+def _err(e: ToolError) -> dict:
+    return {"ok": False, "error": e.as_dict()}

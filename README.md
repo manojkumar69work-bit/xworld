@@ -70,7 +70,18 @@ from xworld_env.world import World
 
 w = World(seed=1)
 w.reset(seed=1)                  # before every episode, no exceptions
-obs = w.step({"name": "get_deploy_history", "arguments": {"service_id": 4, "from": "2026-08-01T12:00:00Z"}})
+obs = w.step({"name": "get_deploy_history", "arguments": {"service_id": 4, "from": "2026-08-05T12:00:00Z"}})
+```
+
+Writes enforce the runbooks server-side and refuse with the clause that blocked them:
+
+```python
+w.step({"name": "rollback_deploy",
+        "arguments": {"service_id": 4, "to_version": "v1.12.5", "reason": "p99 regression"}})
+# {'ok': False, 'error': {'code': 'policy_violation',
+#                         'clause': 'change_management#3',
+#                         'message': 'rollback to v1.12.5 would cross the schema migration in
+#                                     v2.14.3 (2026-07-16T21:10:00Z); forward-fix instead'}}
 ```
 
 Development:
