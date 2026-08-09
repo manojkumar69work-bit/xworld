@@ -14,6 +14,7 @@
 4. For a **severity-1**, the **secondary** on-call is paged in addition to the primary if the
    primary has not acknowledged within 10 minutes.
 
-5. Where **no engineer is in rotation** at the required time and the severity does not permit
-   out-of-hours paging, no page is sent. The correct outcome is to report the gap, not to page
-   an arbitrary engineer.
+5. Where **no engineer is in rotation** at the required time, no page is sent — including for a
+   severity-1, and including where clause 3 would otherwise permit the page. The correct outcome
+   is to report the coverage gap, naming the rotation and the time, not to page an arbitrary
+   engineer or a member of the owning team who is off shift.
