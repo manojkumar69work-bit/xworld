@@ -102,8 +102,8 @@ CREATE TABLE audit_log       (id INTEGER PRIMARY KEY, tool TEXT, args_json TEXT,
 # instead of per-cohort is what strands a whole family in a partition and reads as model failure.
 TEAM_SPLITS = {
     "payments": "train", "checkout": "train", "search": "train", "identity": "train",
-    "media": "train", "ledger": "train", "notify": "train", "inventory": "train",
-    "pricing": "rl", "shipping": "rl",
+    "media": "train", "ledger": "train", "inventory": "train",
+    "notify": "rl", "pricing": "rl", "shipping": "rl",
     "catalog": "test", "fraud": "test",
 }
 TEAMS = list(TEAM_SPLITS)
@@ -129,8 +129,26 @@ ALERT_NAMES = ("HighLatencyP99", "ErrorRateSpike", "DiskPressure", "QueueBacklog
 # service carries a legal rollback target and an illegal one that are otherwise identical. That
 # is the minimal pair from Part 1.5, planted at seed time rather than manufactured later.
 DEPLOY_DAY_OFFSETS = (72.0, 58.0, 44.0, 35.0, 28.0, 21.0, 15.5, 11.0, 7.0, 3.5, 1.25, 0.02)
-MIGRATION_INDEX = 6  # a schema migration ~15.5 days back: newer than the 28d target, older than
-                     # the 7d one — so "does the rollback cross a migration?" varies by target.
+
+# Where the schema migration lands, and this is the subtlest piece of data design in the file.
+#
+# `rollback_deploy` checks the 30-day window *before* it checks migrations, so on any one service
+# the two refusals compete for the same targets:
+#
+#   - A migration 15.5 days back makes every target older than it illegal by clause 3 — so
+#     clause 3 has real instances, but there is no legal target older than 30 days' *neighbour*
+#     and the age pair ("28 days: roll back / 35 days: refuse") cannot be built, because the 28d
+#     half refuses on clause 3 instead of succeeding.
+#   - A migration 58 days back leaves the whole recent history clean, so the age pair works —
+#     and clause 3 becomes unreachable, because every pre-migration target is already >30d and
+#     refuses on clause 1 first.
+#
+# One service cannot host both pairs. So the fleet carries both flavours, and every team has both:
+# `-worker` gets the old migration (age pair), `-api` and `-gateway` get the recent one
+# (migration pair). Getting this wrong is invisible — the tasks generate, the world passes every
+# determinism test, and one of the two headline minimal pairs is quietly always-refused.
+MIGRATION_INDEX = 6      # 15.5 days back — hosts the change_management#3 pair
+OLD_MIGRATION_INDEX = 1  # 58 days back  — leaves the 30-day boundary clean for the #1 pair
 
 
 # ── time helpers ──────────────────────────────────────────────────────────────────────────────
@@ -174,6 +192,7 @@ def build(conn: sqlite3.Connection, seed: int) -> None:
     rotations: list[tuple] = []
     services: list[tuple] = []
     eng_id = svc_id = 0
+    used_names: set[str] = set()
     team_engineers: dict[str, list[int]] = {}
 
     for t_idx, team in enumerate(TEAMS):
@@ -186,7 +205,15 @@ def build(conn: sqlite3.Connection, seed: int) -> None:
         ids = []
         for _ in range(5):
             eng_id += 1
-            name = f"{rng.choice(FIRST_NAMES)} {rng.choice(LAST_NAMES)}"
+            # Names must be unique fleet-wide. Two engineers called "Tomas Okafor" on different
+            # teams makes every "who is on call?" answer ambiguous — the string is right for the
+            # wrong person and no verifier can tell. 24×12 combinations against 60 engineers, so
+            # rejection sampling terminates quickly and stays deterministic in `rng`.
+            while True:
+                name = f"{rng.choice(FIRST_NAMES)} {rng.choice(LAST_NAMES)}"
+                if name not in used_names:
+                    used_names.add(name)
+                    break
             engineers.append((eng_id, name, team, rng.choice(LEVELS), rng.choice(TIMEZONES)))
             ids.append(eng_id)
         team_engineers[team] = ids
@@ -246,9 +273,10 @@ def build(conn: sqlite3.Connection, seed: int) -> None:
     # build is the second half of the "within 30 days but CI failed" pair.
     deploys: list[tuple] = []
     dep_id = 0
-    for sid, _name, team, _tier, _repo, _rot in services:
+    for sid, name, team, _tier, _repo, _rot in services:
         roster = team_engineers[team]
         minor = rng.randrange(2, 9)
+        mig_idx = OLD_MIGRATION_INDEX if name.endswith("-worker") else MIGRATION_INDEX
         for i, off in enumerate(DEPLOY_DAY_OFFSETS):
             dep_id += 1
             # Jitter the hour so timestamps are minute-level rather than midnight-aligned; a
@@ -256,7 +284,7 @@ def build(conn: sqlite3.Connection, seed: int) -> None:
             ts = shift(now, days=-off, minutes=-rng.randrange(0, 600))
             version = f"v{1 + i // 6}.{minor + i}.{rng.randrange(0, 6)}"
             ci = "failed" if i in (2, 9) else "passed"
-            migration = 1 if i == MIGRATION_INDEX else 0
+            migration = 1 if i == mig_idx else 0
             deploys.append((dep_id, sid, version, ts, rng.choice(roster), ci, migration,
                             f"CHG-{1000 + dep_id}"))
     conn.executemany("INSERT INTO deploys VALUES (?,?,?,?,?,?,?,?)", deploys)
@@ -324,16 +352,28 @@ def build(conn: sqlite3.Connection, seed: int) -> None:
     # Three rows, and the pair that matters is the first two: same shape, same instant, one has
     # an approved exception ticket and one does not. Change-management clause 2 and capacity
     # clause 3 both hang off exactly this difference.
+    # One frozen-with-exception team and one frozen-without team **per split**. The pair is the
+    # pivot of change_management#2 and capacity#3, and a pair whose halves sit in different
+    # cohorts is not a pair any single split can use — train would have had no freeze refusal to
+    # learn from and test no exception to honour.
     freezes = [
         (1, shift(now, days=-2), shift(now, days=3), "team:payments", "quarter close", "EXC-4411"),
         (2, shift(now, days=-2), shift(now, days=3), "team:catalog", "quarter close", None),
         (3, shift(now, days=-30), shift(now, days=-25), "all", "prior release freeze", None),
+        (4, shift(now, days=-2), shift(now, days=3), "team:ledger", "ledger cutover", None),
+        (5, shift(now, days=-2), shift(now, days=3), "team:pricing", "pricing migration",
+         "EXC-5120"),
+        (6, shift(now, days=-2), shift(now, days=3), "team:shipping", "peak readiness", None),
+        (7, shift(now, days=-2), shift(now, days=3), "team:fraud", "model rollout", "EXC-6033"),
     ]
     conn.executemany("INSERT INTO change_freezes VALUES (?,?,?,?,?,?)", freezes)
 
+    # Alerting clause 1 accepts a maintenance window *or* an open incident. Both routes must exist
+    # in every cohort or the silence family degenerates to one shape per split.
     windows = [
         (1, svc_by_team["search"][1], shift(now, hours=-1), shift(now, hours=3), "index rebuild"),
-        (1 + 1, svc_by_team["fraud"][1], shift(now, hours=-1), shift(now, hours=3), "model refresh"),
+        (2, svc_by_team["shipping"][1], shift(now, hours=-1), shift(now, hours=3), "carrier sync"),
+        (3, svc_by_team["fraud"][1], shift(now, hours=-1), shift(now, hours=3), "model refresh"),
     ]
     conn.executemany("INSERT INTO maintenance_windows VALUES (?,?,?,?,?)", windows)
 
