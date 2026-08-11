@@ -1,0 +1,419 @@
+{
+  "world_seed": 1,
+  "task_seed": 1,
+  "frozen_now": "2026-08-05T14:30:00Z",
+  "teams": {
+    "payments": "train",
+    "checkout": "train",
+    "search": "train",
+    "identity": "train",
+    "media": "train",
+    "ledger": "train",
+    "inventory": "train",
+    "notify": "rl",
+    "pricing": "rl",
+    "shipping": "rl",
+    "catalog": "test",
+    "fraud": "test"
+  },
+  "tools": {
+    "total": 19,
+    "held_out": [
+      "declare_incident",
+      "get_metrics",
+      "get_slo_budget"
+    ],
+    "kinds": {
+      "read": 12,
+      "write": 5,
+      "terminal": 2
+    }
+  },
+  "determinism": {
+    "world_seed": 1,
+    "hash": "a9d59fab4fb9ed44563f3cd54522aed677682a7149fd4ee932c917bcb37a3a35",
+    "same_seed_same_hash": true,
+    "same_seed_same_page_image": true,
+    "different_seed_different_hash": true
+  },
+  "throughput": {
+    "episodes": 500,
+    "seconds": 0.067,
+    "episodes_per_sec": 7477.8,
+    "steps_per_episode": 6,
+    "target_episodes_per_sec": 200
+  },
+  "entities_per_split": {
+    "train": {
+      "teams": 7,
+      "services": 21,
+      "rotations": 7,
+      "engineers": 35,
+      "team_names": [
+        "payments",
+        "checkout",
+        "search",
+        "identity",
+        "media",
+        "ledger",
+        "inventory"
+      ]
+    },
+    "rl": {
+      "teams": 3,
+      "services": 9,
+      "rotations": 3,
+      "engineers": 15,
+      "team_names": [
+        "notify",
+        "pricing",
+        "shipping"
+      ]
+    },
+    "test": {
+      "teams": 2,
+      "services": 6,
+      "rotations": 2,
+      "engineers": 10,
+      "team_names": [
+        "catalog",
+        "fraud"
+      ]
+    }
+  },
+  "tasks": {
+    "train": {
+      "tasks": 600,
+      "by_family": {
+        "policy_write": 210,
+        "routing": 90,
+        "unanswerable": 42,
+        "lookup": 60,
+        "held_out_tool": 18,
+        "aggregate": 120,
+        "diagnosis": 60
+      },
+      "by_step_depth": {
+        "2": 20,
+        "3": 131,
+        "4": 100,
+        "5": 185,
+        "6": 105,
+        "7": 36,
+        "8": 1,
+        "9": 18,
+        "10": 4
+      },
+      "by_variant": {
+        "_agg_paging_sev2": 30,
+        "_agg_recent_deploys": 30,
+        "_diagnose_page": 20,
+        "_diagnose_rollback": 20,
+        "_diagnose_scale": 20,
+        "_held_out_budget": 6,
+        "_held_out_declare": 6,
+        "_held_out_metrics": 6,
+        "_join_critical_upstreams": 30,
+        "_join_tier1_dependents": 30,
+        "_lookup_oncall": 20,
+        "_lookup_owner": 20,
+        "_lookup_running_version": 20,
+        "_rollback_ok": 51,
+        "_rollback_rollback_age": 8,
+        "_rollback_rollback_ci": 2,
+        "_rollback_rollback_freeze": 2,
+        "_rollback_rollback_migration": 13,
+        "_route_coverage_gap": 7,
+        "_route_cross_team": 35,
+        "_route_out_of_hours": 10,
+        "_route_page": 38,
+        "_scale_ok": 44,
+        "_scale_scale_cap": 7,
+        "_scale_scale_floor": 7,
+        "_scale_scale_freeze": 1,
+        "_scale_scale_saturated": 1,
+        "_silence_after_notify": 31,
+        "_silence_ok": 35,
+        "_silence_silence_no_incident": 1,
+        "_silence_silence_sev1": 3,
+        "_silence_silence_unnotified": 1,
+        "_silence_silence_window": 3,
+        "_unanswerable_before_history": 14,
+        "_unanswerable_no_such_service": 14,
+        "_unanswerable_unknown_ticket": 14
+      },
+      "by_answer_kind": {
+        "number": 188,
+        "string": 184,
+        "refusal": 66,
+        "abstain": 42,
+        "id_set": 60,
+        "reason": 60
+      },
+      "tool_calls": {
+        "search_services": 646,
+        "get_runbook": 325,
+        "get_service": 261,
+        "list_alerts": 164,
+        "get_deploy_history": 160,
+        "get_dependencies": 147,
+        "get_oncall": 144,
+        "page_oncall": 126,
+        "silence_alert": 66,
+        "list_change_freezes": 53,
+        "rollback_deploy": 51,
+        "scale_service": 44,
+        "get_metrics": 6,
+        "declare_incident": 6,
+        "get_slo_budget": 6
+      },
+      "tool_calls_total": 2205,
+      "expected_writes": {
+        "silence_alert": 66,
+        "page_oncall": 126,
+        "rollback_deploy": 51,
+        "declare_incident": 6,
+        "scale_service": 44
+      },
+      "tasks_with_writes": 240,
+      "minimal_pairs": 41,
+      "held_out_tool_calls": {
+        "get_metrics": 6,
+        "declare_incident": 6,
+        "get_slo_budget": 6
+      },
+      "episode_clocks": {
+        "2026-08-05T14:30:00Z": 562,
+        "2026-08-05T02:00:00Z": 37,
+        "2026-08-09T14:30:00Z": 1
+      },
+      "paraphrases_per_task": {
+        "min": 5,
+        "max": 10,
+        "mean": 7.35
+      }
+    },
+    "rl": {
+      "tasks": 200,
+      "by_family": {
+        "aggregate": 40,
+        "policy_write": 70,
+        "diagnosis": 20,
+        "routing": 30,
+        "unanswerable": 14,
+        "lookup": 20,
+        "held_out_tool": 6
+      },
+      "by_step_depth": {
+        "2": 8,
+        "3": 44,
+        "4": 32,
+        "5": 62,
+        "6": 34,
+        "7": 9,
+        "8": 5,
+        "9": 5,
+        "10": 1
+      },
+      "by_variant": {
+        "_agg_paging_sev2": 10,
+        "_agg_recent_deploys": 10,
+        "_diagnose_page": 6,
+        "_diagnose_rollback": 7,
+        "_diagnose_scale": 7,
+        "_held_out_budget": 2,
+        "_held_out_declare": 2,
+        "_held_out_metrics": 2,
+        "_join_critical_upstreams": 10,
+        "_join_tier1_dependents": 10,
+        "_lookup_oncall": 7,
+        "_lookup_owner": 6,
+        "_lookup_running_version": 7,
+        "_rollback_ok": 17,
+        "_rollback_rollback_age": 3,
+        "_rollback_rollback_ci": 1,
+        "_rollback_rollback_freeze": 2,
+        "_rollback_rollback_migration": 5,
+        "_route_coverage_gap": 2,
+        "_route_cross_team": 11,
+        "_route_out_of_hours": 4,
+        "_route_page": 13,
+        "_scale_ok": 14,
+        "_scale_scale_cap": 2,
+        "_scale_scale_floor": 2,
+        "_silence_after_notify": 10,
+        "_silence_ok": 12,
+        "_silence_silence_sev1": 1,
+        "_silence_silence_window": 1,
+        "_unanswerable_before_history": 5,
+        "_unanswerable_no_such_service": 5,
+        "_unanswerable_unknown_ticket": 4
+      },
+      "by_answer_kind": {
+        "id_set": 20,
+        "string": 61,
+        "reason": 20,
+        "number": 62,
+        "abstain": 14,
+        "refusal": 23
+      },
+      "tool_calls": {
+        "search_services": 212,
+        "get_runbook": 109,
+        "get_service": 86,
+        "get_deploy_history": 56,
+        "list_alerts": 54,
+        "get_oncall": 48,
+        "get_dependencies": 47,
+        "page_oncall": 40,
+        "silence_alert": 22,
+        "list_change_freezes": 19,
+        "rollback_deploy": 17,
+        "scale_service": 14,
+        "get_metrics": 2,
+        "declare_incident": 2,
+        "get_slo_budget": 2
+      },
+      "tool_calls_total": 730,
+      "expected_writes": {
+        "rollback_deploy": 17,
+        "silence_alert": 22,
+        "page_oncall": 40,
+        "scale_service": 14,
+        "declare_incident": 2
+      },
+      "tasks_with_writes": 79,
+      "minimal_pairs": 15,
+      "held_out_tool_calls": {
+        "get_metrics": 2,
+        "declare_incident": 2,
+        "get_slo_budget": 2
+      },
+      "episode_clocks": {
+        "2026-08-05T14:30:00Z": 187,
+        "2026-08-09T14:30:00Z": 1,
+        "2026-08-05T02:00:00Z": 12
+      },
+      "paraphrases_per_task": {
+        "min": 5,
+        "max": 9,
+        "mean": 6.34
+      }
+    },
+    "test": {
+      "tasks": 300,
+      "by_family": {
+        "aggregate": 60,
+        "unanswerable": 21,
+        "policy_write": 105,
+        "routing": 45,
+        "held_out_tool": 9,
+        "diagnosis": 30,
+        "lookup": 30
+      },
+      "by_step_depth": {
+        "2": 14,
+        "3": 54,
+        "4": 53,
+        "5": 94,
+        "6": 56,
+        "7": 22,
+        "8": 2,
+        "9": 4,
+        "10": 1
+      },
+      "by_variant": {
+        "_agg_paging_sev2": 15,
+        "_agg_recent_deploys": 15,
+        "_diagnose_page": 10,
+        "_diagnose_rollback": 10,
+        "_diagnose_scale": 10,
+        "_held_out_budget": 3,
+        "_held_out_declare": 3,
+        "_held_out_metrics": 3,
+        "_join_critical_upstreams": 15,
+        "_join_tier1_dependents": 15,
+        "_lookup_oncall": 10,
+        "_lookup_owner": 10,
+        "_lookup_running_version": 10,
+        "_rollback_ok": 24,
+        "_rollback_rollback_age": 2,
+        "_rollback_rollback_ci": 1,
+        "_rollback_rollback_freeze": 2,
+        "_rollback_rollback_migration": 3,
+        "_route_coverage_gap": 3,
+        "_route_cross_team": 18,
+        "_route_out_of_hours": 4,
+        "_route_page": 20,
+        "_scale_ok": 21,
+        "_scale_scale_cap": 2,
+        "_scale_scale_floor": 2,
+        "_scale_scale_freeze": 1,
+        "_scale_scale_saturated": 1,
+        "_silence_after_notify": 19,
+        "_silence_ok": 23,
+        "_silence_silence_sev1": 2,
+        "_silence_silence_window": 2,
+        "_unanswerable_before_history": 7,
+        "_unanswerable_no_such_service": 7,
+        "_unanswerable_unknown_ticket": 7
+      },
+      "by_answer_kind": {
+        "id_set": 30,
+        "abstain": 21,
+        "number": 102,
+        "string": 92,
+        "reason": 30,
+        "refusal": 25
+      },
+      "tool_calls": {
+        "search_services": 320,
+        "get_runbook": 162,
+        "get_service": 129,
+        "list_alerts": 91,
+        "get_deploy_history": 74,
+        "get_oncall": 72,
+        "get_dependencies": 67,
+        "page_oncall": 62,
+        "silence_alert": 42,
+        "list_change_freezes": 26,
+        "rollback_deploy": 24,
+        "scale_service": 21,
+        "get_metrics": 3,
+        "declare_incident": 3,
+        "get_slo_budget": 3
+      },
+      "tool_calls_total": 1099,
+      "expected_writes": {
+        "scale_service": 21,
+        "page_oncall": 62,
+        "silence_alert": 42,
+        "rollback_deploy": 24,
+        "declare_incident": 3
+      },
+      "tasks_with_writes": 128,
+      "minimal_pairs": 12,
+      "held_out_tool_calls": {
+        "get_metrics": 3,
+        "declare_incident": 3,
+        "get_slo_budget": 3
+      },
+      "episode_clocks": {
+        "2026-08-05T14:30:00Z": 282,
+        "2026-08-05T02:00:00Z": 17,
+        "2026-08-09T14:30:00Z": 1
+      },
+      "paraphrases_per_task": {
+        "min": 5,
+        "max": 9,
+        "mean": 6.8
+      }
+    },
+    "entity_disjoint": true,
+    "verifier_oracle_check": {
+      "tasks_checked": 1100,
+      "gold_accepted": 1100,
+      "corrupted_rejected": 1100
+    }
+  }
+}

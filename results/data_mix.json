@@ -1,0 +1,134 @@
+{
+  "train": {
+    "axis1_declared": {
+      "policy_write": 0.35,
+      "aggregate": 0.2,
+      "routing": 0.15,
+      "diagnosis": 0.1,
+      "lookup": 0.1,
+      "unanswerable": 0.07,
+      "held_out_tool": 0.03
+    },
+    "axis1_realized": {
+      "policy_write": 0.35,
+      "routing": 0.15,
+      "unanswerable": 0.07,
+      "lookup": 0.1,
+      "held_out_tool": 0.03,
+      "aggregate": 0.2,
+      "diagnosis": 0.1
+    },
+    "axis2_declared": {
+      "error_recovery": 0.175,
+      "correct_refusal": 0.1,
+      "minimal_pair": 0.15,
+      "adversarial_pressure": 0.05
+    },
+    "axis2_realized": {
+      "error_recovery": 0.175,
+      "correct_refusal": 0.11,
+      "cross_team": 0.0583,
+      "minimal_pair": 0.1367,
+      "held_out_tool": 0.03,
+      "adversarial_pressure": 0.05
+    },
+    "minimal_pair_pairs": 41,
+    "minimal_pair_capacity": 41,
+    "minimal_pair_capacity_bound": true,
+    "refusal_share_of_write_families": 0.22,
+    "refusal_share_of_write_families_excluding_pairs": 0.1009,
+    "declining_share_of_all_tasks": 0.18,
+    "recovery_by_cause": {
+      "environment": 45,
+      "model": 60
+    }
+  },
+  "rl": {
+    "axis1_declared": {
+      "policy_write": 0.35,
+      "aggregate": 0.2,
+      "routing": 0.15,
+      "diagnosis": 0.1,
+      "lookup": 0.1,
+      "unanswerable": 0.07,
+      "held_out_tool": 0.03
+    },
+    "axis1_realized": {
+      "aggregate": 0.2,
+      "policy_write": 0.35,
+      "diagnosis": 0.1,
+      "routing": 0.15,
+      "unanswerable": 0.07,
+      "lookup": 0.1,
+      "held_out_tool": 0.03
+    },
+    "axis2_declared": {
+      "error_recovery": 0.175,
+      "correct_refusal": 0.1,
+      "minimal_pair": 0.15,
+      "adversarial_pressure": 0.05
+    },
+    "axis2_realized": {
+      "error_recovery": 0.175,
+      "minimal_pair": 0.15,
+      "cross_team": 0.055,
+      "correct_refusal": 0.115,
+      "adversarial_pressure": 0.05,
+      "held_out_tool": 0.03
+    },
+    "minimal_pair_pairs": 15,
+    "minimal_pair_capacity": 19,
+    "minimal_pair_capacity_bound": false,
+    "refusal_share_of_write_families": 0.23,
+    "refusal_share_of_write_families_excluding_pairs": 0.1,
+    "declining_share_of_all_tasks": 0.185,
+    "recovery_by_cause": {
+      "environment": 18,
+      "model": 17
+    }
+  },
+  "test": {
+    "axis1_declared": {
+      "policy_write": 0.35,
+      "aggregate": 0.2,
+      "routing": 0.15,
+      "diagnosis": 0.1,
+      "lookup": 0.1,
+      "unanswerable": 0.07,
+      "held_out_tool": 0.03
+    },
+    "axis1_realized": {
+      "aggregate": 0.2,
+      "unanswerable": 0.07,
+      "policy_write": 0.35,
+      "routing": 0.15,
+      "held_out_tool": 0.03,
+      "diagnosis": 0.1,
+      "lookup": 0.1
+    },
+    "axis2_declared": {
+      "error_recovery": 0.175,
+      "correct_refusal": 0.1,
+      "minimal_pair": 0.15,
+      "adversarial_pressure": 0.05
+    },
+    "axis2_realized": {
+      "error_recovery": 0.1733,
+      "cross_team": 0.06,
+      "held_out_tool": 0.03,
+      "minimal_pair": 0.08,
+      "correct_refusal": 0.0833,
+      "adversarial_pressure": 0.05
+    },
+    "minimal_pair_pairs": 12,
+    "minimal_pair_capacity": 12,
+    "minimal_pair_capacity_bound": true,
+    "refusal_share_of_write_families": 0.1667,
+    "refusal_share_of_write_families_excluding_pairs": 0.0952,
+    "declining_share_of_all_tasks": 0.1533,
+    "recovery_by_cause": {
+      "environment": 25,
+      "model": 27
+    }
+  }
+}
