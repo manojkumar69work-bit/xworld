@@ -48,9 +48,17 @@ def test_refused_write_leaves_no_trace(w):
     reported as refused, and the reward signal contradicts the error message."""
     w.reset()
     before = w.hash()
+    # Resolved from the data rather than hardcoded: version strings move whenever the seeder's
+    # rng draws shift, and a test pinned to a literal version silently degrades into asserting
+    # that a nonexistent version is rejected — which it is, for the wrong reason.
+    sid = w.conn.execute("SELECT id FROM services WHERE name = 'checkout-api'").fetchone()[0]
+    rows = w.conn.execute("""SELECT version, deployed_at, ci_status, schema_migration FROM deploys
+                             WHERE service_id = ? ORDER BY deployed_at DESC""", (sid,)).fetchall()
+    migration_at = next(ts for _, ts, _, m in rows if m)
+    target = next(v for v, ts, ci, _ in rows if ts < migration_at and ci == "passed")
     r = w.step({"name": "rollback_deploy",
-                "arguments": {"service_id": 4, "to_version": "v1.12.5", "reason": "x"}})
-    assert not r["ok"] and r["error"]["clause"] == "change_management#3"
+                "arguments": {"service_id": sid, "to_version": target, "reason": "x"}})
+    assert not r["ok"] and r["error"]["clause"] == "change_management#3", r
     assert w.hash() == before
     assert w.diff() == []
 
