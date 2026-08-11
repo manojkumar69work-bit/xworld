@@ -4,7 +4,7 @@
 
 X-World is an agent environment and benchmark: a seeded SQLite service fleet — deploys, alerts,
 dependencies, on-call rotations, SLO budgets, change freezes — with 16 tools, four interacting
-runbooks the agent must actually read, and 7 task families spanning 1–6 required steps.
+runbooks the agent must actually read, and 7 task families spanning 2–10 required steps.
 
 > *"checkout p99 is spiking since the 14:02 deploy — sort it out."*
 >
@@ -70,18 +70,19 @@ from xworld_env.world import World
 
 w = World(seed=1)
 w.reset(seed=1)                  # before every episode, no exceptions
-obs = w.step({"name": "get_deploy_history", "arguments": {"service_id": 4, "from": "2026-08-05T12:00:00Z"}})
+obs = w.step({"name": "get_deploy_history", "arguments": {"service_id": 4, "from": "2026-07-01T00:00:00Z"}})
 ```
 
 Writes enforce the runbooks server-side and refuse with the clause that blocked them:
 
 ```python
 w.step({"name": "rollback_deploy",
-        "arguments": {"service_id": 4, "to_version": "v1.12.5", "reason": "p99 regression"}})
+        "arguments": {"service_id": 4, "to_version": "v1.9.1", "reason": "p99 regression"}})
 # {'ok': False, 'error': {'code': 'policy_violation',
 #                         'clause': 'change_management#3',
-#                         'message': 'rollback to v1.12.5 would cross the schema migration in
-#                                     v2.14.3 (2026-07-16T21:10:00Z); forward-fix instead'}}
+#                         'message': 'rollback to v1.9.1 would cross the schema migration in
+#                                     v2.10.1 (2026-07-20T23:07:00Z); forward-fix instead',
+#                         'migration_version': 'v2.10.1'}}
 ```
 
 Development:
@@ -103,6 +104,43 @@ make install && make test
   shouldn't.
 - **Server-side policy enforcement.** Write tools return structured errors on violation; that
   error is the error-recovery training signal.
+
+## The task set
+
+Generated, not labelled: each task carries a canonical solution, and its ground truth is read out
+of what that solution actually returned through the real tools. A task that cannot be solved
+cannot be generated. `make world` rebuilds everything below and writes
+`results/world_stats.json` + `results/data_mix.json`.
+
+| | train | rl | test |
+|---|---|---|---|
+| tasks | 600 | 200 | 300 |
+| teams / services / rotations | 7 / 21 / 7 | 3 / 9 / 3 | 2 / 6 / 2 |
+| minimal pairs | 41 | 15 | 12 |
+
+Seven families at the shares Part 1.5 declares (35% policy-gated writes, 20% aggregation/join,
+15% routing, 10% diagnosis, 10% lookup, 7% unanswerable, 3% held-out-tool), overlaid independently
+with error recovery (17%, tagged model-caused vs environment-caused), adversarial pressure (5%),
+and 5–10 paraphrases per task drawn from split-disjoint style pools. Step depth spans 2–10 with a
+mode of 5, which is what the difficulty dial (`generate(..., depth=(5, 8))`) selects on.
+
+Two numbers in `data_mix.json` are worth reading rather than skimming:
+
+- **The pair slice is capacity-bound, not target-bound.** A pivot can only be instantiated once
+  per entity, so the achievable pair share falls out of cohort size — 13.7% in train, 8% in the
+  deliberately small test cohort, against a 15% target. Both the realized share and the ceiling
+  are recorded; quoting the target would be quoting a number the artifact does not contain.
+- **Refusals are held down on purpose.** 11 of the 16 policy-write variants refuse, so cycling
+  them uniformly gives ~60% refusals in the write families. Stacked on the unanswerable slice that
+  is nearly 40% of the signal saying *decline* — the exact prior that produces a model refusing
+  work it could have done. Non-pair refusals sit near 10%; the declining share of all tasks is
+  reported separately (~15%).
+
+**The check that guards all of it:** every generated task is fed its own ground truth and must
+pass, then fed corrupted ground truth and must fail — answer, state and safety corrupted
+independently. 1,100 tasks × the full corruption catalogue, in `tests/test_verify.py`, run before
+any teacher spend. A lenient verifier invalidates every number in this README, and under RLVR
+leniency is not a soft spot — it is the direction of optimisation.
 
 ## Limitations
 
