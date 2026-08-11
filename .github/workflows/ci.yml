@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A new push to a PR makes the in-flight run obsolete.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # pyproject declares requires-python >=3.10; the env is stdlib-only, so
+        # every supported interpreter is cheap to cover.
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      # Only the dev extra. The [distill] extra pulls openai/anthropic/datasets/pandas,
+      # and nothing under tests/ imports them — the environment itself is dependency-free
+      # by design, and CI installing more than it needs would quietly hide a regression
+      # in that property.
+      - run: pip install -e ".[dev]"
+
+      - run: ruff check .
+
+      - run: pytest -q
+
+  world:
+    # The generator and verifier are only as good as the numbers they produce, so rebuild
+    # the world on every PR and keep the stats as an artifact to diff against the committed
+    # results/*.json by eye.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: python -m scripts.build_world
+      - uses: actions/upload-artifact@v4
+        with:
+          name: world-stats
+          path: results/*.json

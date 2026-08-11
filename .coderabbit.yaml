@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://storage.googleapis.com/coderabbit_public_assets/schema.v2.json
+language: en-US
+
+reviews:
+  # "chill" keeps it to substantive findings; "assertive" nitpicks style.
+  profile: chill
+  # Never let the bot block a merge — ruff/pytest in CI are the gate, not the reviewer.
+  request_changes_workflow: false
+  high_level_summary: true
+  review_status: true
+  poem: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - main
+
+  path_filters:
+    # The env is dependency-light and released as an artifact — review it closely.
+    - "xworld_env/**"
+    - "distill/**"
+    - "eval/**"
+    - "scripts/**"
+    - "tests/**"
+    # Generated outputs and vendored noise carry no review value.
+    - "!results/**"
+    - "!data/exemplars/**"
+    - "!**/__pycache__/**"
+
+  path_instructions:
+    - path: "xworld_env/**"
+      instructions: >-
+        This package is the released artifact and must stay free of third-party
+        runtime dependencies — flag any new import outside the standard library.
+        Task generation and verification must be deterministic given a seed:
+        flag unseeded randomness, wall-clock reads, dict/set iteration order
+        leaking into output, and filesystem or network access.
+    - path: "xworld_env/verify.py"
+      instructions: >-
+        Verifiers are the reward signal for RLVR. Flag any check that can pass
+        vacuously (empty input, missing key, silently swallowed exception) or
+        that a policy-violating trajectory could satisfy.
+    - path: "tests/**"
+      instructions: >-
+        Flag tests that assert nothing meaningful, depend on execution order, or
+        would still pass if the behaviour under test were removed.
+
+  tools:
+    ruff:
+      enabled: true
+
+chat:
+  auto_reply: true
