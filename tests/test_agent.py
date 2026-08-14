@@ -13,6 +13,7 @@ where a well-meaning change would silently alter what the benchmark measures.
 
 from __future__ import annotations
 
+import collections
 import json
 
 import pytest
@@ -96,7 +97,12 @@ def test_prose_instead_of_a_tool_call_ends_the_episode_unrescued():
 
 
 class _Parallel:
-    """Emits two calls in one turn."""
+    """Emits two calls in one turn.
+
+    `raw_message` carries both, exactly as `OpenRouterModel` passes the provider's assistant
+    message through. Without it the loop would fall back to a bare text turn and the history
+    consistency this fixture exists to test would pass by having no tool_calls at all.
+    """
     name = "parallel"
 
     def __init__(self, calls):
@@ -105,9 +111,15 @@ class _Parallel:
     def complete(self, messages, tools):
         pair = self.calls[self.i:self.i + 2] or self.calls[-1:]
         self.i += 1
-        return Reply(tool_calls=[{"id": f"c{j}", "name": c["name"],
-                                  "arguments": json.dumps(c["arguments"])}
-                                 for j, c in enumerate(pair)])
+        emitted = [{"id": f"t{self.i}c{j}", "name": c["name"],
+                    "arguments": json.dumps(c["arguments"])} for j, c in enumerate(pair)]
+        return Reply(
+            tool_calls=emitted,
+            raw_message={"role": "assistant", "content": None,
+                         "tool_calls": [{"id": c["id"], "type": "function",
+                                         "function": {"name": c["name"],
+                                                      "arguments": c["arguments"]}}
+                                        for c in emitted]})
 
 
 def test_only_the_first_of_parallel_calls_executes_and_the_rest_are_recorded():
@@ -118,6 +130,32 @@ def test_only_the_first_of_parallel_calls_executes_and_the_rest_are_recorded():
     traj = Agent(_Parallel(calls), max_steps=len(calls)).run(task, world)
     assert traj.steps[0]["call"] == calls[0]
     assert traj.steps[0]["dropped_parallel_calls"] == 1
+    world.close()
+
+
+def test_the_history_advertises_only_the_call_that_was_answered():
+    """Found live: gpt-4o-mini batched three get_oncall calls, the loop replayed the provider's
+    message with all three and answered one, and the next request came back
+
+        400 — the following tool_call_ids did not have response messages
+
+    which kills the episode outright and bills every token up to it. Every assistant turn in the
+    history must carry exactly as many tool_calls as there are tool messages answering it.
+    """
+    task, gold = _exemplar("a_policy_refusal")
+    calls = [s["call"] for s in gold.steps]
+    world = _world(task)
+    traj = Agent(_Parallel(calls), max_steps=len(calls)).run(task, world)
+
+    answered = collections.Counter(m["tool_call_id"] for m in traj.messages
+                                   if m["role"] == "tool")
+    for msg in traj.messages:
+        if msg["role"] != "assistant":
+            continue
+        ids = [c["id"] for c in (msg.get("tool_calls") or [])]
+        assert len(ids) <= 1, f"assistant turn advertises {len(ids)} calls: {ids}"
+        for call_id in ids:
+            assert answered[call_id] == 1, f"{call_id} has {answered[call_id]} tool replies"
     world.close()
 
 

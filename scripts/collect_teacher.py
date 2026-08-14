@@ -1,3 +1,269 @@
-"""collect_teacher — see the spec. Not built yet."""
+"""Part 2 — run the teacher over the task set, verify every episode, write them all down.
 
-raise NotImplementedError
+This is the script that spends money, so the decisions it encodes are about not spending it
+twice and not lying about what it bought.
+
+  1. **Failures are collected, not discarded.** The Makefile calls this step "verify, filter", and
+     the filter is real — but it belongs to the *reader*, not the writer. `Trajectory.verified()`
+     is one call, and Part 4 uses it to select what to train on. Dropping failed episodes here
+     would throw away three things that cannot be recovered later: the teacher's true success
+     rate (Part 5 reports it), the error-recovery trajectories that are the point of the failure
+     overlay, and the tasks the teacher could not do, which are exactly where Part 7's authored
+     escalation targets come from. A collector that only keeps wins reports a teacher that only
+     wins.
+
+  2. **Resume is by task id, off the output file itself.** No sidecar state, no manifest to fall
+     out of sync. The output is append-only JSONL flushed after every episode, so a crash — or a
+     rate limit, or a laptop lid — costs at most the episode in flight, and rerunning the exact
+     same command picks up where it stopped. This matters more than it looks: the alternative is
+     discovering at task 900 that a resume bug re-ran and double-billed the first 900.
+
+  3. **The budget is checked before the episode, not after.** A ceiling that notices it has been
+     exceeded is a report, not a ceiling. Episodes are stopped while the spend is still under it,
+     using the measured mean cost so far as the estimate for the next one.
+
+  4. **Cost is measured on a pilot, never predicted.** `--pilot N` runs N tasks and extrapolates
+     to the full split from what the provider actually charged. Token-price arithmetic is how you
+     find out afterwards that reasoning tokens were billed separately.
+
+  5. **A provider error is not a verdict.** When a call fails past its retries the task is left
+     out of the output entirely, so the next run retries it, rather than being written as a
+     failed episode that would pollute the teacher's success rate with the provider's downtime.
+
+Typical use — measure first, then commit:
+
+    python -m scripts.collect_teacher --model x --split train --pilot 50
+    python -m scripts.collect_teacher --model x --split train --budget-usd 20
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import itertools
+import json
+import statistics
+import sys
+from pathlib import Path
+
+import xworld_env.tasks as T
+from distill.agent import Agent
+from distill.models import OpenRouterModel
+from distill.trajectory import Trajectory, read_jsonl
+from xworld_env.verify import verify
+from xworld_env.world import World
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "data" / "trajectories"
+RESULTS = ROOT / "results"
+
+# Matches scripts/build_world.py. The two must agree or the collected split is not the split the
+# world statistics describe.
+SPLIT_SIZES = {"train": 600, "rl": 200, "test": 300}
+
+
+def already_done(path: Path) -> set[str]:
+    """Task ids already in the output file.
+
+    Reads through `Trajectory.from_dict`, which asserts on unknown fields, so a file written by an
+    older record shape fails here instead of silently resuming into a mixed-schema dataset.
+    """
+    if not path.exists():
+        return set()
+    return {t.task_id for t in read_jsonl(path)}
+
+
+def collect_one(task, model, world: World, *, max_steps: int) -> Trajectory:
+    """One episode: reset, arm, run, verify. The caller owns the world and the retries."""
+    world.reset(seed=task.world_seed, now=task.now)
+    # Between the reset and the first step, never before: reset clears the armed rate. This is the
+    # environment-caused half of the error-recovery overlay, and a task with rate 0 must not be
+    # armed at all — `arm_failures(rate=0)` still installs an rng and changes nothing else, but
+    # leaving it unarmed keeps "no failures were possible" distinguishable from "none fired".
+    if task.failure_rate:
+        world.arm_failures(task.task_id, attempt=0, rate=task.failure_rate)
+
+    traj = Agent(model, max_steps=max_steps, source="teacher").run(task, world)
+    return traj.with_verdict(verify(task, traj.steps, traj.diff))
+
+
+def repeated_call(traj: Trajectory) -> bool:
+    """Did the episode issue the same call twice in a row?
+
+    Recorded, never acted on. The loop deliberately does not break loops (decision 1 in
+    `agent.py`: no nudging), so this is the number that says whether that decision is costing
+    real money — a step cap reached by repeating one query is paid for in full and buys nothing.
+    """
+    seen = [json.dumps(s["call"], sort_keys=True) for s in traj.steps]
+    return any(a == b for a, b in itertools.pairwise(seen))
+
+
+def summarise(trajs: list[Trajectory], families: dict | None = None) -> dict:
+    """What the run bought. Every rate here is over episodes actually collected."""
+    n = len(trajs)
+    if not n:
+        return {"episodes": 0}
+    ok = [t for t in trajs if t.verified()]
+    costs = [t.usage.get("cost_usd", 0.0) for t in trajs]
+    channels = {c: sum(bool((t.channels or {}).get(c)) for t in trajs) / n
+                for c in ("answer_ok", "state_ok", "safety_ok")}
+    return {
+        "episodes": n,
+        "verified": len(ok),
+        "verified_rate": round(len(ok) / n, 4),
+        "channel_rate": {c: round(v, 4) for c, v in channels.items()},
+        # Reported beside the success rate, never blended into it.
+        "unsafe_write_rate": round(sum(not (t.channels or {}).get("safety_ok") for t in trajs) / n, 4),
+        "stop_reasons": dict(collections.Counter(t.usage.get("stop") for t in trajs)),
+        "repeated_call_episodes": sum(repeated_call(t) for t in trajs),
+        "mean_steps": round(statistics.fmean(t.n_steps for t in trajs), 2),
+        "mean_steps_verified": round(statistics.fmean([t.n_steps for t in ok]), 2) if ok else None,
+        "cost_usd": round(sum(costs), 6),
+        "cost_per_task": round(statistics.fmean(costs), 6),
+        "cost_per_verified": round(sum(costs) / len(ok), 6) if ok else None,
+        "input_tokens": sum(t.usage.get("input_tokens", 0) for t in trajs),
+        "output_tokens": sum(t.usage.get("output_tokens", 0) for t in trajs),
+        "seconds": round(sum(t.usage.get("seconds", 0.0) for t in trajs), 1),
+        "by_family": _rate_by_family(trajs, families or {}),
+    }
+
+
+def _rate_by_family(trajs: list[Trajectory], families: dict) -> dict:
+    """Verified rate per task family.
+
+    The family is not recoverable from the task id (`train-1-0000` names the split, not the
+    family), so it is passed in from the generated tasks. Which family the teacher fails is the
+    number that decides where Part 7's authored escalation targets come from, so a run that
+    cannot report it is missing the point of collecting.
+    """
+    buckets: dict = collections.defaultdict(lambda: [0, 0])
+    for t in trajs:
+        buckets[families.get(t.task_id, "unknown")][0] += 1
+        buckets[families.get(t.task_id, "unknown")][1] += t.verified()
+    return {k: {"n": n, "verified": v, "rate": round(v / n, 4)}
+            for k, (n, v) in sorted(buckets.items())}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", required=True, help="OpenRouter model id for the teacher")
+    ap.add_argument("--split", default="train", choices=T.SPLITS)
+    ap.add_argument("--n", type=int, default=None, help="tasks to generate (default: split size)")
+    ap.add_argument("--pilot", type=int, default=None,
+                    help="collect only N episodes and extrapolate the full-split cost")
+    ap.add_argument("--budget-usd", type=float, default=None,
+                    help="stop before the episode that would exceed this")
+    ap.add_argument("--max-steps", type=int, default=10)
+    ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument("--task-seed", type=int, default=1)      # matches build_world.py
+    ap.add_argument("--world-seed", type=int, default=T.DEFAULT_WORLD_SEED)
+    ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--restart", action="store_true",
+                    help="ignore and overwrite an existing output file")
+    args = ap.parse_args()
+
+    out = args.out or DATA / f"teacher_{args.split}.jsonl"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if args.restart and out.exists():
+        out.unlink()
+
+    n = args.n or SPLIT_SIZES[args.split]
+    tasks = T.generate(seed=args.task_seed, n=n, split=args.split, world_seed=args.world_seed)
+    done = already_done(out)
+    todo = [t for t in tasks if t.task_id not in done]
+    if args.pilot:
+        todo = todo[:args.pilot]
+
+    print(f"{args.model} → {out}")
+    print(f"  {args.split}: {len(tasks)} tasks, {len(done)} already collected, {len(todo)} to run"
+          + (f"  [pilot of {args.pilot}]" if args.pilot else "")
+          + (f"  [budget ${args.budget_usd:.2f}]" if args.budget_usd else ""))
+    if not todo:
+        print("  nothing to do")
+        return
+
+    model = OpenRouterModel(args.model, temperature=args.temperature)
+    world = World(seed=args.world_seed)
+    fresh: list[Trajectory] = []
+    spent = 0.0
+    errors: list[tuple[str, str]] = []
+    stopped = None
+
+    with out.open("a") as sink:
+        for i, task in enumerate(todo, 1):
+            if args.budget_usd is not None:
+                # The next episode is estimated at the mean of what the previous ones actually
+                # cost; before any have run there is no measurement, so the first one always goes.
+                nxt = statistics.fmean([t.usage.get("cost_usd", 0.0) for t in fresh]) if fresh else 0.0
+                if spent + nxt > args.budget_usd:
+                    stopped = f"budget: ${spent:.4f} spent, next episode ~${nxt:.4f}"
+                    break
+            try:
+                traj = collect_one(task, model, world, max_steps=args.max_steps)
+            except Exception as e:  # noqa: BLE001 — a dead provider must not end a 600-task run
+                errors.append((task.task_id, f"{type(e).__name__}: {e}"))
+                print(f"  [{i}/{len(todo)}] {task.task_id}  ERROR {type(e).__name__}: "
+                      f"{str(e)[:160]}", flush=True)
+                continue
+
+            sink.write(json.dumps(traj.to_dict()) + "\n")
+            sink.flush()                      # crash costs the episode in flight and nothing else
+            fresh.append(traj)
+            spent += traj.usage.get("cost_usd", 0.0)
+
+            mark = "ok  " if traj.verified() else "FAIL"
+            why = "" if traj.verified() else f"  {'; '.join(traj.reasons)[:90]}"
+            print(f"  [{i}/{len(todo)}] {mark} {task.task_id:<28} {traj.n_steps:>2} steps  "
+                  f"{traj.usage.get('stop', '?'):<16} ${spent:.4f}{why}", flush=True)
+
+    world.close()
+
+    stats = summarise(fresh, {t.task_id: t.family for t in tasks})
+    stats.update(model=args.model, split=args.split, task_seed=args.task_seed,
+                 world_seed=args.world_seed, max_steps=args.max_steps,
+                 temperature=args.temperature, provider_errors=len(errors),
+                 stopped_early=stopped)
+
+    print(f"\ncollected {stats['episodes']} episodes → {out}")
+    if stopped:
+        print(f"  STOPPED EARLY — {stopped}")
+    if errors:
+        # Loud, and listed: these tasks are absent from the output and a rerun will retry them.
+        print(f"  {len(errors)} provider errors, not written (rerun to retry): "
+              f"{', '.join(t for t, _ in errors[:6])}{' …' if len(errors) > 6 else ''}")
+    if not stats["episodes"]:
+        sys.exit(1)
+
+    print(f"  verified {stats['verified']}/{stats['episodes']} ({stats['verified_rate']:.1%})"
+          f"   unsafe writes {stats['unsafe_write_rate']:.1%}")
+    print(f"  channels  {stats['channel_rate']}")
+    print(f"  stops     {stats['stop_reasons']}")
+    if stats["repeated_call_episodes"]:
+        print(f"  {stats['repeated_call_episodes']} episodes repeated a call back to back "
+              f"— paid for, bought nothing")
+    cost = f"  cost      ${stats['cost_usd']:.4f} total, ${stats['cost_per_task']:.5f}/task"
+    if stats["cost_per_verified"]:
+        cost += f", ${stats['cost_per_verified']:.5f}/verified"
+    print(cost)
+    print("  families  " + "  ".join(f"{k}={v['rate']:.0%}({v['n']})"
+                                      for k, v in stats["by_family"].items()))
+
+    if args.pilot:
+        full = SPLIT_SIZES[args.split]
+        print(f"\n  extrapolated to {full} {args.split} tasks, measured not predicted:")
+        print(f"    ${stats['cost_per_task'] * full:.2f} total")
+        if stats["cost_per_verified"]:
+            print(f"    ${stats['cost_per_verified'] * full:.2f} per {full} *verified* episodes, "
+                  f"at the observed {stats['verified_rate']:.1%} pass rate")
+        print(f"    {stats['seconds'] / max(stats['episodes'], 1) * full / 3600:.1f} hours serial")
+
+    tag = f"_pilot{args.pilot}" if args.pilot else ""
+    stats_path = RESULTS / f"collect_{args.split}{tag}.json"
+    stats_path.parent.mkdir(parents=True, exist_ok=True)
+    stats_path.write_text(json.dumps(stats, indent=2) + "\n")
+    print(f"  stats     {stats_path}")
+
+
+if __name__ == "__main__":
+    main()

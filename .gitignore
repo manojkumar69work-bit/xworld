@@ -32,3 +32,7 @@ venv/
 
 # Live trajectory logs: raw, regenerable, and they grow without bound
 results/live/
+
+# Collected teacher episodes: append-only, rewritten across resumes, ~10KB/episode. The finished
+# dataset is worth publishing; a pilot mid-collection is not worth a commit per run.
+data/trajectories/

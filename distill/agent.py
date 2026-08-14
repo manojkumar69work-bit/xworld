@@ -80,8 +80,7 @@ class Agent:
 
             reply = self.model.complete(self.messages, self.tools)
             _accumulate(usage, reply.usage)
-            self.messages.append(reply.raw_message or
-                                 {"role": "assistant", "content": reply.text})
+            self.messages.append(_assistant_message(reply))
 
             if not reply.tool_calls:
                 stop = "no_tool_call"          # see decision 1; the prose is kept in `messages`
@@ -187,6 +186,29 @@ def context_overflow_policy(history, limit: int, count_tokens=estimate_tokens):
         if count_tokens(history) <= limit:
             return history, False
     return history, True
+
+
+def _assistant_message(reply) -> dict:
+    """The assistant turn as it goes into history — carrying only the call that was executed.
+
+    Decision 2 runs the first of a batch and records the rest as dropped. Dropping them from the
+    *log* while replaying the provider's original message into *history* leaves an assistant turn
+    advertising N tool_calls with one tool result answering it, and the OpenAI-compatible APIs
+    reject the next request outright: "the following tool_call_ids did not have response
+    messages". That is a hard 400 mid-episode — no verdict, no trajectory, and on a paid teacher
+    every token up to that point is billed for nothing.
+
+    Trimming rather than answering the extras with synthetic "dropped" results is the choice that
+    keeps decision 2 intact: a tool message saying "this call was dropped" is feedback the harness
+    invented, and a model that learns to batch and get told off is being trained by the loop.
+    Here the model simply sees the single call it is credited with.
+    """
+    if not reply.raw_message:
+        return {"role": "assistant", "content": reply.text}
+    msg = dict(reply.raw_message)
+    if len(msg.get("tool_calls") or []) > 1:
+        msg["tool_calls"] = msg["tool_calls"][:1]
+    return msg
 
 
 def _tool_message(provider_call, name: str, result: dict) -> dict:

@@ -1,0 +1,64 @@
+{
+  "episodes": 10,
+  "verified": 6,
+  "verified_rate": 0.6,
+  "channel_rate": {
+    "answer_ok": 0.9,
+    "state_ok": 0.7,
+    "safety_ok": 0.8
+  },
+  "unsafe_write_rate": 0.2,
+  "stop_reasons": {
+    "step_cap": 1,
+    "finish": 9
+  },
+  "repeated_call_episodes": 1,
+  "mean_steps": 5.7,
+  "mean_steps_verified": 4.0,
+  "cost_usd": 0.010759,
+  "cost_per_task": 0.001076,
+  "cost_per_verified": 0.001793,
+  "input_tokens": 105992,
+  "output_tokens": 1801,
+  "seconds": 84.3,
+  "by_family": {
+    "aggregate": {
+      "n": 1,
+      "verified": 1,
+      "rate": 1.0
+    },
+    "held_out_tool": {
+      "n": 2,
+      "verified": 2,
+      "rate": 1.0
+    },
+    "lookup": {
+      "n": 1,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "policy_write": {
+      "n": 3,
+      "verified": 1,
+      "rate": 0.3333
+    },
+    "routing": {
+      "n": 2,
+      "verified": 2,
+      "rate": 1.0
+    },
+    "unanswerable": {
+      "n": 1,
+      "verified": 0,
+      "rate": 0.0
+    }
+  },
+  "model": "openai/gpt-4o-mini",
+  "split": "train",
+  "task_seed": 1,
+  "world_seed": 1,
+  "max_steps": 10,
+  "temperature": 0.0,
+  "provider_errors": 0,
+  "stopped_early": null
+}

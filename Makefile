@@ -1,4 +1,4 @@
-.PHONY: install test world exemplars collect sft rl eval route bench clean
+.PHONY: install test world exemplars pilot collect sft rl eval route bench clean
 
 install:
 	pip install -e ".[distill,dev]"
@@ -15,9 +15,17 @@ world:
 exemplars:
 	python -m scripts.build_exemplars
 
-# Part 2  — run the teacher, verify, filter
+# Part 2  — run the teacher, verify, filter.
+# Measure before committing: `make pilot` prices the full split off real episodes. Both resume
+# from data/trajectories/teacher_<split>.jsonl, so a rerun after a crash re-bills nothing.
+TEACHER ?= openai/gpt-4o-mini
+SPLIT   ?= train
+
+pilot:
+	python -m scripts.collect_teacher --model $(TEACHER) --split $(SPLIT) --pilot 50
+
 collect:
-	python -m scripts.collect_teacher
+	python -m scripts.collect_teacher --model $(TEACHER) --split $(SPLIT)
 
 # Part 3  — zero-shot leaderboard across candidate base models
 leaderboard:
