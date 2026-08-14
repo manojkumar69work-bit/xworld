@@ -160,8 +160,14 @@ def test_the_history_advertises_only_the_call_that_was_answered():
 
 
 class _Malformed:
-    """Sends unparseable arguments once, then the real call."""
+    """Sends unparseable arguments once, then the real call.
+
+    `raw_message` carries the broken argument text exactly as a provider would return it. Without
+    it the loop falls back to a bare text turn and the history never contains the invalid JSON at
+    all — which is precisely why the 400 below went unnoticed until a live run hit it.
+    """
     name = "malformed"
+    BROKEN = '{"query": "ledger-gate'
 
     def __init__(self, call):
         self.call, self.sent = call, False
@@ -169,10 +175,16 @@ class _Malformed:
     def complete(self, messages, tools):
         if not self.sent:
             self.sent = True
-            return Reply(tool_calls=[{"id": "c0", "name": self.call["name"],
-                                      "arguments": '{"query": "ledger-gate'}])
-        return Reply(tool_calls=[{"id": "c1", "name": self.call["name"],
-                                  "arguments": json.dumps(self.call["arguments"])}])
+            return self._reply("c0", self.BROKEN)
+        return self._reply("c1", json.dumps(self.call["arguments"]))
+
+    def _reply(self, cid, arguments):
+        return Reply(
+            tool_calls=[{"id": cid, "name": self.call["name"], "arguments": arguments}],
+            raw_message={"role": "assistant", "content": None,
+                         "tool_calls": [{"id": cid, "type": "function",
+                                         "function": {"name": self.call["name"],
+                                                      "arguments": arguments}}]})
 
 
 def test_a_malformed_call_becomes_a_recoverable_step():
@@ -189,6 +201,34 @@ def test_a_malformed_call_becomes_a_recoverable_step():
     assert traj.messages[3]["role"] == "tool"
     assert json.loads(traj.messages[3]["content"])["error"]["code"] == "malformed_call", \
         "the model must see the parse error, or there is nothing to recover from"
+    world.close()
+
+
+def test_history_never_replays_arguments_the_provider_will_reject():
+    """Found live on Groq: `HTTP 400 — Failed to parse tool call arguments as JSON`.
+
+    Decision 3 makes a parse failure a recoverable *step*, which is right. But the provider
+    validates `arguments` on the way back in, so replaying the broken text kills the episode on
+    the turn after the one the model could have recovered from — the recovery signal is delivered
+    and then the conversation it belongs to is rejected.
+
+    Every argument string in the history must therefore be loadable JSON, while the original text
+    still reaches the model through the tool result.
+    """
+    task, gold = _exemplar("a_policy_refusal")
+    world = _world(task)
+    traj = Agent(_Malformed(gold.steps[0]["call"]), max_steps=2).run(task, world)
+
+    for msg in traj.messages:
+        for tc in (msg.get("tool_calls") or []):
+            raw = tc["function"]["arguments"]
+            assert isinstance(json.loads(raw), dict), f"provider would reject {raw!r}"
+
+    # ...and the model is still told exactly what it got wrong, verbatim.
+    parse_error = json.loads(traj.messages[3]["content"])["error"]
+    assert parse_error["code"] == "malformed_call"
+    assert _Malformed.BROKEN in parse_error["received"], \
+        "the original text must survive in the tool result, or there is nothing to learn from"
     world.close()
 
 

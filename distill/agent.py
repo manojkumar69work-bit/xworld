@@ -80,13 +80,16 @@ class Agent:
 
             reply = self.model.complete(self.messages, self.tools)
             _accumulate(usage, reply.usage)
-            self.messages.append(_assistant_message(reply))
 
             if not reply.tool_calls:
+                self.messages.append(_assistant_message(reply, None))
                 stop = "no_tool_call"          # see decision 1; the prose is kept in `messages`
                 break
 
+            # Parse before recording the turn: the history has to show the call as it was
+            # actually executed, and only parsing knows what that was.
             call, dropped = self._parse(reply.tool_calls)
+            self.messages.append(_assistant_message(reply, call))
             result = (call["result"] if "result" in call
                       else world.step({"name": call["name"], "arguments": call["arguments"]}))
             step = {"call": {"name": call["name"], "arguments": call["arguments"]},
@@ -188,26 +191,42 @@ def context_overflow_policy(history, limit: int, count_tokens=estimate_tokens):
     return history, True
 
 
-def _assistant_message(reply) -> dict:
-    """The assistant turn as it goes into history — carrying only the call that was executed.
+def _assistant_message(reply, call: dict | None) -> dict:
+    """The assistant turn as it goes into history — exactly the one call that was executed.
 
-    Decision 2 runs the first of a batch and records the rest as dropped. Dropping them from the
-    *log* while replaying the provider's original message into *history* leaves an assistant turn
-    advertising N tool_calls with one tool result answering it, and the OpenAI-compatible APIs
-    reject the next request outright: "the following tool_call_ids did not have response
-    messages". That is a hard 400 mid-episode — no verdict, no trajectory, and on a paid teacher
-    every token up to that point is billed for nothing.
+    The history the provider sees has to describe what happened, and it has to be something the
+    provider will accept back. Replaying the raw message verbatim fails both, in two ways that
+    each cost a live episode before they were found:
 
-    Trimming rather than answering the extras with synthetic "dropped" results is the choice that
-    keeps decision 2 intact: a tool message saying "this call was dropped" is feedback the harness
-    invented, and a model that learns to batch and get told off is being trained by the loop.
-    Here the model simply sees the single call it is credited with.
+      - **Batched calls.** Decision 2 runs the first and records the rest as dropped. An assistant
+        turn advertising N tool_calls answered by one tool message is rejected outright: "the
+        following tool_call_ids did not have response messages".
+      - **Unparseable arguments.** Decision 3 turns a parse failure into a step, which is right —
+        but the *provider* validates `arguments` as JSON on the way back in, and Groq returns
+        "Failed to parse tool call arguments as JSON". The episode dies on the turn *after* the
+        one the model could have recovered from.
+
+    So the arguments written here are the parsed ones, canonically re-encoded. That is not
+    hiding the mistake: `_parse` puts the original text in the `received` field of the
+    `malformed_call` error, and the tool message carries it straight back to the model. The
+    error-recovery signal is intact; only the wire format is repaired.
+
+    Trimming rather than answering the extras with synthetic "dropped" results is what keeps
+    decision 2 intact — a tool message saying "this call was dropped" is feedback the harness
+    invented, and a model that learns to stop batching because the loop told it off is being
+    trained by the loop.
     """
     if not reply.raw_message:
         return {"role": "assistant", "content": reply.text}
     msg = dict(reply.raw_message)
-    if len(msg.get("tool_calls") or []) > 1:
-        msg["tool_calls"] = msg["tool_calls"][:1]
+    calls = msg.get("tool_calls") or []
+    if not calls or call is None:
+        return msg
+    first = dict(calls[0])
+    first["function"] = {**(first.get("function") or {}),
+                         "name": call["name"],
+                         "arguments": json.dumps(call.get("arguments") or {})}
+    msg["tool_calls"] = [first]
     return msg
 
 
