@@ -331,6 +331,13 @@ def _reason_blob(parsed) -> str:
 # ── lenient parsing ───────────────────────────────────────────────────────────────────────────
 _TS = re.compile(r"\d{4}-\d{2}-\d{2}T[\d:]+Z?|\d{4}-\d{2}-\d{2}|\b\d{1,2}:\d{2}\b")
 _VERSION = re.compile(r"\bv\d+(?:\.\d+)*\b", re.IGNORECASE)
+# The window the question already stated, echoed back in the answer: "3 deploys in the last 7
+# days". It is the same class as a timestamp or a version — a number that is never the asserted
+# value — but it bites harder, because restating the window is the phrasing models reach for
+# first and "the last number wins" then reads the window as the answer. Anchored on a
+# last/past/previous quantifier so a genuine duration answer ("it has been 7 days") survives.
+_WINDOW = re.compile(r"\b(?:the\s+)?(?:last|past|previous|preceding|trailing)\s+"
+                     r"\d+(?:\.\d+)?\s*(?:minute|hour|day|week|month)s?\b", re.IGNORECASE)
 _NUM = re.compile(r"-?\d+(?:\.\d+)?")
 _MARKER = re.compile(r"(?:answer|total|count|there (?:were|are|was|is)|=)\D{0,24}?"
                      r"(-?\d+(?:\.\d+)?)", re.IGNORECASE)
@@ -373,8 +380,8 @@ def parse_answer(text: str, kind: str):
 
 def _clean(text: str) -> str:
     """Strip everything that is a number but never an answer: timestamps, clock times, version
-    strings, thousands separators, units."""
-    out = _VERSION.sub(" ", _TS.sub(" ", text))
+    strings, restated time windows, thousands separators, units."""
+    out = _WINDOW.sub(" ", _VERSION.sub(" ", _TS.sub(" ", text)))
     out = re.sub(r"(?<=\d),(?=\d\d\d\b)", "", out)
     return out.replace("%", " ").replace("$", " ").replace("₹", " ")
 

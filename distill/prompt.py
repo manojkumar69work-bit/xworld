@@ -49,7 +49,22 @@ def build_messages(task, system: str = SYSTEM_PROMPT) -> list[dict]:
     and does not depend on any base model; `build()` renders a finished trajectory into training
     text plus a loss mask, which cannot be written honestly until Part 3 picks the base model
     whose chat template it must match.
+
+    **The episode clock is stated, not discovered.** 35% of generated prompts are relative to
+    `task.now` — "in the last 7 days", "right now", "at 02:00" — and no tool in the environment
+    reports the time. The canonical solutions read `now` off the task, so withholding it from the
+    model makes those tasks unanswerable by construction while still scoring them as failures. A
+    model that is not told will substitute its training cutoff, query a window years away from the
+    fleet, get an empty result that is indistinguishable from a real one, and either loop on it or
+    answer zero. That is a fact about the harness, not the model.
+
+    It goes in the system turn rather than the user turn so the user turn stays byte-identical to
+    `task.prompt`: held-out *phrasing* is one of the four generalisation axes, and a constant
+    prefix glued to every surface form would blunt it.
     """
+    now = getattr(task, "now", None)
+    if now:
+        system = f"{system}\n\nThe current time is {now}."
     return [{"role": "system", "content": system},
             {"role": "user", "content": task.prompt if hasattr(task, "prompt") else str(task)}]
 

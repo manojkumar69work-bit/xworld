@@ -107,6 +107,28 @@ def test_lenient_formatting_is_accepted(by_kind):
                         "number") == 3.0
 
 
+def test_a_restated_window_is_not_the_answer(by_kind):
+    """"3 deploys in the last 7 days" is 3, not 7.
+
+    Found live: gpt-4o-mini answered an aggregate task correctly and scored wrong, because
+    echoing the window the question asked about puts a number after the real one and "the last
+    number wins" read the window. Every time-relative task is exposed to this, and the failure is
+    a plausible wrong number rather than an error, so it would have been read as a model failure
+    for as long as nobody checked the string.
+    """
+    assert parse_answer("deployed 3 times in the last 7 days", "number") == 3.0
+    assert parse_answer("0 deploys in the past 24 hours", "number") == 0.0
+    assert parse_answer("12 alerts fired in the previous 7 days", "number") == 12.0
+    # The window matching the answer must still parse, and a genuine duration must survive.
+    assert parse_answer("there were 7 deploys in the last 7 days", "number") == 7.0
+    assert parse_answer("it has been 7 days since the last deploy", "number") == 7.0
+
+    # ...and none of that may cost the strictness the channel exists for.
+    task = by_kind["number"][0]
+    want = int(task.gold["answer"])
+    assert not verify(task, f"{want + 1} in the last 7 days", task.expected_writes).answer_ok
+
+
 def test_refusal_must_name_the_clause(by_kind):
     task = by_kind["refusal"][0]
     clause = task.gold["answer"]["clause"]

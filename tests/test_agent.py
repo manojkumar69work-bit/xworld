@@ -19,6 +19,7 @@ import pytest
 
 from distill.agent import Agent, context_overflow_policy, estimate_tokens
 from distill.models import Reply, ScriptedModel
+from distill.prompt import build_messages
 from distill.trajectory import Trajectory
 from scripts.build_exemplars import EXEMPLARS_DIR, SPECS
 from xworld_env.tasks import task_from_dict
@@ -195,3 +196,40 @@ def test_token_estimate_is_monotonic():
     """Crude by design, but it must at least grow with the history it measures."""
     short = [{"role": "user", "content": "hi"}]
     assert estimate_tokens(short) < estimate_tokens(short * 20)
+
+
+# ── the episode clock ─────────────────────────────────────────────────────────────────────────
+# A live gpt-4o-mini run on exemplar B asked for deploys in a 2023 window against a fleet whose
+# clock reads 2026-08-05, got the empty result that follows, and reissued the identical call until
+# the step cap. It was never told what time it was. These guard the fix, because the symptom is a
+# plausible wrong answer rather than an error.
+
+def test_the_episode_clock_is_in_the_prompt():
+    """`now` is unreachable through the tools, so withholding it makes the task unanswerable."""
+    task, _ = _exemplar("b_blind_alley_recovery")
+    messages = build_messages(task)
+    assert task.now in messages[0]["content"], \
+        "no tool reports the time; a model not told it will substitute its training cutoff"
+
+
+def test_the_user_turn_stays_exactly_the_task_prompt():
+    """Held-out phrasing is a generalisation axis; a constant prefix on every surface form
+    would blunt it. The clock belongs to the environment, not to the request."""
+    task, _ = _exemplar("b_blind_alley_recovery")
+    messages = build_messages(task)
+    assert messages[1] == {"role": "user", "content": task.prompt}
+    assert task.now not in messages[1]["content"]
+
+
+def test_a_task_without_a_clock_still_builds():
+    """`build_messages` also takes a bare string in the smoke paths."""
+    assert build_messages("who is on call?")[1]["content"] == "who is on call?"
+
+
+def test_the_clock_reaches_the_model_through_the_loop():
+    """The value the loop actually sends, not just what the helper returns."""
+    task, gold = _exemplar("b_blind_alley_recovery")
+    world = _world(task)
+    traj = Agent(ScriptedModel([s["call"] for s in gold.steps])).run(task, world)
+    assert task.now in traj.messages[0]["content"]
+    world.close()
