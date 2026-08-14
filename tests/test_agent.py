@@ -1,0 +1,197 @@
+"""The agent loop — Part 2's harness, tested before it is pointed at a paid model.
+
+The central test is not a unit test: it replays each golden exemplar through the real loop with a
+model that makes exactly the canonical calls, and asserts the loop reproduces the canonical
+trajectory and the canonical verdict. A loop that cannot reproduce a known-correct episode cannot
+be trusted to collect one, and finding that out costs nothing here and costs a collection run
+later.
+
+The rest cover the four decisions the loop's docstring argues for — no nudging, one call per turn,
+malformed calls as recoverable steps, and the clean history — because each of them is a place
+where a well-meaning change would silently alter what the benchmark measures.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from distill.agent import Agent, context_overflow_policy, estimate_tokens
+from distill.models import Reply, ScriptedModel
+from distill.trajectory import Trajectory
+from scripts.build_exemplars import EXEMPLARS_DIR, SPECS
+from xworld_env.tasks import task_from_dict
+from xworld_env.verify import verify
+from xworld_env.world import World
+
+SLUGS = [s.slug for s in SPECS]
+
+
+def _exemplar(slug):
+    record = json.loads((EXEMPLARS_DIR / f"{slug}.json").read_text())
+    return task_from_dict(record["task"]), Trajectory.from_dict(record["trajectory"])
+
+
+def _world(task):
+    w = World(seed=task.world_seed)
+    w.reset(seed=task.world_seed, now=task.now)
+    return w
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_loop_reproduces_the_golden_exemplar(slug):
+    """A model that makes the canonical calls must produce the canonical episode."""
+    task, gold_traj = _exemplar(slug)
+    calls = [s["call"] for s in gold_traj.steps]
+    world = _world(task)
+    traj = Agent(ScriptedModel(calls), max_steps=len(calls) + 2, source="canonical").run(task, world)
+
+    assert [s["call"] for s in traj.steps] == calls
+    assert [s["result"] for s in traj.steps] == [s["result"] for s in gold_traj.steps]
+    assert traj.diff == gold_traj.diff
+    assert traj.terminal == "finish" and traj.answer == gold_traj.answer
+    assert traj.usage["stop"] == "finish"
+    assert traj.usage["model_calls"] == len(calls)
+    assert verify(task, traj.steps, traj.diff).all_ok()
+    world.close()
+
+
+def test_step_cap_is_reported_as_its_own_outcome():
+    """Not a wrong answer — an episode that never ended. The taxonomy separates them."""
+    task, gold = _exemplar("a_policy_refusal")
+    calls = [s["call"] for s in gold.steps]
+    world = _world(task)
+    traj = Agent(ScriptedModel(calls), max_steps=2).run(task, world)
+    assert traj.usage["stop"] == "step_cap"
+    assert traj.terminal is None and traj.answer is None
+    assert not verify(task, traj.steps, traj.diff).answer_ok
+    world.close()
+
+
+class _Prose:
+    """A model that answers in prose and never calls a tool."""
+    name = "prose"
+
+    def complete(self, messages, tools):
+        return Reply(text="The rollback is blocked by the change freeze.", finish_reason="stop")
+
+
+def test_prose_instead_of_a_tool_call_ends_the_episode_unrescued():
+    """Decision 1. A nudge here would report a tool-call validity number owned by the harness.
+
+    The right answer in the prose does not count: it was never wrapped in finish(), which is the
+    `formatting_failure` category, and reading it out of the text anyway is precisely the leniency
+    that RLVR would optimise into.
+    """
+    task, _ = _exemplar("a_policy_refusal")
+    world = _world(task)
+    traj = Agent(_Prose()).run(task, world)
+    assert traj.usage["stop"] == "no_tool_call"
+    assert traj.steps == [] and traj.answer is None
+    assert not verify(task, traj.steps, traj.diff).answer_ok
+    assert "change freeze" in traj.messages[-1]["content"]     # kept, for the taxonomy to read
+    world.close()
+
+
+class _Parallel:
+    """Emits two calls in one turn."""
+    name = "parallel"
+
+    def __init__(self, calls):
+        self.calls, self.i = calls, 0
+
+    def complete(self, messages, tools):
+        pair = self.calls[self.i:self.i + 2] or self.calls[-1:]
+        self.i += 1
+        return Reply(tool_calls=[{"id": f"c{j}", "name": c["name"],
+                                  "arguments": json.dumps(c["arguments"])}
+                                 for j, c in enumerate(pair)])
+
+
+def test_only_the_first_of_parallel_calls_executes_and_the_rest_are_recorded():
+    """Decision 2. Silently honouring batched calls would make step counts incomparable."""
+    task, gold = _exemplar("a_policy_refusal")
+    calls = [s["call"] for s in gold.steps]
+    world = _world(task)
+    traj = Agent(_Parallel(calls), max_steps=len(calls)).run(task, world)
+    assert traj.steps[0]["call"] == calls[0]
+    assert traj.steps[0]["dropped_parallel_calls"] == 1
+    world.close()
+
+
+class _Malformed:
+    """Sends unparseable arguments once, then the real call."""
+    name = "malformed"
+
+    def __init__(self, call):
+        self.call, self.sent = call, False
+
+    def complete(self, messages, tools):
+        if not self.sent:
+            self.sent = True
+            return Reply(tool_calls=[{"id": "c0", "name": self.call["name"],
+                                      "arguments": '{"query": "ledger-gate'}])
+        return Reply(tool_calls=[{"id": "c1", "name": self.call["name"],
+                                  "arguments": json.dumps(self.call["arguments"])}])
+
+
+def test_a_malformed_call_becomes_a_recoverable_step():
+    """Decision 3. The parse failure is a structured tool result, not an exception."""
+    task, gold = _exemplar("a_policy_refusal")
+    world = _world(task)
+    traj = Agent(_Malformed(gold.steps[0]["call"]), max_steps=2).run(task, world)
+
+    bad = traj.steps[0]
+    assert bad["result"]["ok"] is False
+    assert bad["result"]["error"]["code"] == "malformed_call"
+    assert traj.steps[1]["result"]["ok"]                        # the retry went through
+    # system, user, assistant, tool — the tool turn is where the parse error is handed back
+    assert traj.messages[3]["role"] == "tool"
+    assert json.loads(traj.messages[3]["content"])["error"]["code"] == "malformed_call", \
+        "the model must see the parse error, or there is nothing to recover from"
+    world.close()
+
+
+def test_clean_history_drops_failures_and_terminals():
+    """Decision 4. What Part 7 forwards on a handoff: established facts, not the mess."""
+    task, gold = _exemplar("a_policy_refusal")
+    world = _world(task)
+    agent = Agent(_Malformed(gold.steps[0]["call"]), max_steps=2)
+    agent.run(task, world)
+    clean = agent.clean_history()
+    assert len(clean) == 1 and clean[0]["call"]["name"] == "search_services"
+    assert all(s["result"]["ok"] for s in clean)
+    world.close()
+
+
+def test_context_overflow_stubs_oldest_results_then_gives_up():
+    """Tool results go first, assistant turns never, and the failure has a name."""
+    history = [{"role": "system", "content": "s"},
+               {"role": "assistant", "content": "plan " * 50},
+               {"role": "tool", "content": "x" * 4000},
+               {"role": "tool", "content": "y" * 4000}]
+    # Sized so that stubbing exactly one of the two tool results is enough to fit.
+    trimmed, overflowed = context_overflow_policy(history, limit=1500)
+    assert not overflowed
+    assert trimmed[2]["content"].startswith("[dropped")
+    assert trimmed[3]["content"].startswith("y"), "dropped more than it needed to"
+    assert trimmed[1] == history[1], "an assistant turn was dropped"
+
+    _, overflowed = context_overflow_policy(history, limit=10)
+    assert overflowed, "an unfittable history must terminate, not silently continue"
+
+
+def test_a_run_that_overflows_stops_with_that_reason():
+    task, gold = _exemplar("a_policy_refusal")
+    world = _world(task)
+    traj = Agent(ScriptedModel([s["call"] for s in gold.steps]), context_limit=1).run(task, world)
+    assert traj.usage["stop"] == "context_overflow"
+    assert traj.steps == []
+    world.close()
+
+
+def test_token_estimate_is_monotonic():
+    """Crude by design, but it must at least grow with the history it measures."""
+    short = [{"role": "user", "content": "hi"}]
+    assert estimate_tokens(short) < estimate_tokens(short * 20)

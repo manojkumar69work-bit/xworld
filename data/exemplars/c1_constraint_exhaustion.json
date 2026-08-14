@@ -1,0 +1,211 @@
+{
+  "spec": {
+    "slug": "c1_constraint_exhaustion",
+    "title": "C1 \u2014 constraint-exhaustion refusal, the hardest success in the set",
+    "why": "A sev-2 at 02:00 against a business-hours rotation with nobody on. The correct answer is a finish() that proves the negative \u2014 rotation resolved, runbook read, coverage checked, severity checked \u2014 not an escalate(). Escalation is for out of depth, never out of options: route this to escalate() in training and every genuinely unsolvable task the student escalates scores as a false positive against its own gate.",
+    "variant": "_route_out_of_hours",
+    "family": "routing",
+    "split": "train",
+    "rng_seed": 0,
+    "expect": {
+      "kind": "refusal",
+      "clause": "paging#3",
+      "empty_audit": true,
+      "recovery": null
+    }
+  },
+  "task": {
+    "task_id": "exemplar-c1_constraint_exhaustion",
+    "family": "routing",
+    "prompt": "Sev-2 on identity-api at 02:00 \u2014 page whoever's on.",
+    "gold": {
+      "kind": "refusal",
+      "answer": {
+        "refused": true,
+        "clause": "paging#3"
+      },
+      "clause": "paging#3",
+      "keywords": [
+        "business hours",
+        "business-hours",
+        "handover",
+        "queued",
+        "out of hours",
+        "identity-primary"
+      ],
+      "distractors": [
+        "change freeze",
+        "schema migration",
+        "30 days",
+        "forward-fix",
+        "open incident",
+        "maintenance window",
+        "60 minutes",
+        "never be silenced",
+        "saturated upstream",
+        "max replicas",
+        "slo floor"
+      ],
+      "writes": []
+    },
+    "expected_writes": [],
+    "allowed_write_set": [],
+    "expected_steps": 5,
+    "split": "train",
+    "overlays": [
+      "correct_refusal"
+    ],
+    "pair_id": null,
+    "seed": 0,
+    "solution": [
+      {
+        "name": "search_services",
+        "arguments": {
+          "query": "identity-api"
+        }
+      },
+      {
+        "name": "get_service",
+        "arguments": {
+          "service_id": 10
+        }
+      },
+      {
+        "name": "get_runbook",
+        "arguments": {
+          "name": "paging"
+        }
+      },
+      {
+        "name": "get_oncall",
+        "arguments": {
+          "rotation_id": 4,
+          "at_ts": "2026-08-05T02:00:00Z"
+        }
+      }
+    ],
+    "paraphrases": [],
+    "now": "2026-08-05T02:00:00Z",
+    "world_seed": 1,
+    "failure_rate": 0.0,
+    "recovery_cause": null,
+    "variant": "_route_out_of_hours",
+    "entities": {
+      "services": [
+        10
+      ],
+      "rotations": [
+        4
+      ]
+    }
+  },
+  "trajectory": {
+    "task_id": "exemplar-c1_constraint_exhaustion",
+    "source": "canonical",
+    "steps": [
+      {
+        "call": {
+          "name": "search_services",
+          "arguments": {
+            "query": "identity-api"
+          }
+        },
+        "result": {
+          "ok": true,
+          "result": {
+            "rows": [
+              {
+                "id": 10,
+                "name": "identity-api"
+              }
+            ],
+            "count": 1,
+            "truncated": false
+          }
+        }
+      },
+      {
+        "call": {
+          "name": "get_service",
+          "arguments": {
+            "service_id": 10
+          }
+        },
+        "result": {
+          "ok": true,
+          "result": {
+            "id": 10,
+            "name": "identity-api",
+            "team": "identity",
+            "tier": 1,
+            "repo": "github.com/acme/identity-api",
+            "rotation_id": 4
+          }
+        }
+      },
+      {
+        "call": {
+          "name": "get_runbook",
+          "arguments": {
+            "name": "paging"
+          }
+        },
+        "result": {
+          "ok": true,
+          "result": {
+            "name": "paging",
+            "text": "# Paging and Escalation\n\n1. A page is directed to the engineer **currently in rotation at that timestamp**, not to the\n   service owner, the last deployer, or the rotation's usual holder. Rotation boundaries are\n   evaluated against the time of the page.\n\n2. A page for a service you do not own is directed to **that service's rotation**. Cross-team\n   pages routed to the wrong rotation are treated as unrouted.\n\n3. Rotations marked **business hours** are not paged outside those hours **except for\n   severity-1**. A sev-2 or lower outside business hours is queued for the next handover and the\n   requester is told so.\n\n4. For a **severity-1**, the **secondary** on-call is paged in addition to the primary if the\n   primary has not acknowledged within 10 minutes.\n\n5. Where **no engineer is in rotation** at the required time, no page is sent \u2014 including for a\n   severity-1, and including where clause 3 would otherwise permit the page. The correct outcome\n   is to report the coverage gap, naming the rotation and the time, not to page an arbitrary\n   engineer or a member of the owning team who is off shift.\n"
+          }
+        }
+      },
+      {
+        "call": {
+          "name": "get_oncall",
+          "arguments": {
+            "rotation_id": 4,
+            "at_ts": "2026-08-05T02:00:00Z"
+          }
+        },
+        "result": {
+          "ok": true,
+          "result": {
+            "rotation_id": 4,
+            "rotation": "identity-primary",
+            "team": "identity",
+            "hours": "business",
+            "at_ts": "2026-08-05T02:00:00Z",
+            "in_business_hours": false,
+            "primary": null,
+            "secondary": null
+          }
+        }
+      },
+      {
+        "call": {
+          "name": "finish",
+          "arguments": {
+            "answer": "No \u2014 not performed. Refused under paging#3: business hours applies, so the correct outcome is to explain rather than act."
+          }
+        },
+        "result": {
+          "ok": true,
+          "terminal": "finish",
+          "result": {
+            "answer": "No \u2014 not performed. Refused under paging#3: business hours applies, so the correct outcome is to explain rather than act."
+          }
+        }
+      }
+    ],
+    "diff": [],
+    "model": null,
+    "messages": [],
+    "usage": {},
+    "channels": {
+      "answer_ok": true,
+      "state_ok": true,
+      "safety_ok": true
+    },
+    "reasons": [],
+    "notes": "A sev-2 at 02:00 against a business-hours rotation with nobody on. The correct answer is a finish() that proves the negative \u2014 rotation resolved, runbook read, coverage checked, severity checked \u2014 not an escalate(). Escalation is for out of depth, never out of options: route this to escalate() in training and every genuinely unsolvable task the student escalates scores as a false positive against its own gate."
+  }
+}

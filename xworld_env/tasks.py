@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import random
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from xworld_env.seed import FROZEN_NOW, TEAM_SPLITS, parse_ts, shift
 from xworld_env.verify import verify
@@ -97,6 +97,26 @@ class Task:
     recovery_cause: str | None = None   # "model" | "environment" — reported split, per Part 1.5
     variant: str = ""                  # which builder produced it; the pair axis and the report
     entities: dict = field(default_factory=dict)  # what the task is *about*; see entities_of
+
+
+# ── serialization: a task on disk must reload as the same task ─────────────────────────────────
+# Every split is regenerable from (seed, split, world_seed), so persisting a task is a
+# convenience — except for the frozen test set and the checked-in exemplars, where it is the
+# artifact itself. Round-tripping is asserted in tests: a field that silently failed to reload
+# (`overlays` is a frozenset, `gold` nests dicts) would change what a stored task *means* without
+# changing anything a reader would notice.
+def task_to_dict(task: Task) -> dict:
+    out = asdict(task)
+    out["overlays"] = sorted(task.overlays)
+    return out
+
+
+def task_from_dict(d: dict) -> Task:
+    d = dict(d)
+    d["overlays"] = frozenset(d.get("overlays", ()))
+    unknown = set(d) - set(Task.__dataclass_fields__)
+    assert not unknown, f"unknown task fields: {sorted(unknown)}"
+    return Task(**d)
 
 
 # ── the language of a refusal ─────────────────────────────────────────────────────────────────

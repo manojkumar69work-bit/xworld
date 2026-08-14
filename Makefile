@@ -1,4 +1,4 @@
-.PHONY: install test world collect sft rl eval route bench clean
+.PHONY: install test world exemplars collect sft rl eval route bench clean
 
 install:
 	pip install -e ".[distill,dev]"
@@ -9,6 +9,11 @@ test:
 # Part 1  — build + benchmark the world, write results/world_stats.json
 world:
 	python -m scripts.build_world
+	python -m scripts.build_exemplars
+
+# Part 1.5 — the three golden exemplars, replayed and verified into data/exemplars/
+exemplars:
+	python -m scripts.build_exemplars
 
 # Part 2  — run the teacher, verify, filter
 collect:

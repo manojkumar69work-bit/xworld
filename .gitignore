@@ -29,3 +29,6 @@ venv/
 
 # macOS
 .DS_Store
+
+# Live trajectory logs: raw, regenerable, and they grow without bound
+results/live/

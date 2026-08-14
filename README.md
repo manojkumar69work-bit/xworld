@@ -110,7 +110,7 @@ make install && make test
 Generated, not labelled: each task carries a canonical solution, and its ground truth is read out
 of what that solution actually returned through the real tools. A task that cannot be solved
 cannot be generated. `make world` rebuilds everything below and writes
-`results/world_stats.json` + `results/data_mix.json`.
+`results/world_stats.json`, `results/data_mix.json` and `data/exemplars/`.
 
 | | train | rl | test |
 |---|---|---|---|
@@ -135,6 +135,21 @@ Two numbers in `data_mix.json` are worth reading rather than skimming:
   is nearly 40% of the signal saying *decline* — the exact prior that produces a model refusing
   work it could have done. Non-pair refusals sit near 10%; the declining share of all tasks is
   reported separately (~15%).
+
+### Three worked examples
+
+`data/exemplars/` holds three episodes checked in and guarded as fixtures — a policy refusal under
+an active change freeze (`change_management#2`), a blind-alley recovery where the first search
+returns zero rows, and a constraint-exhaustion refusal that proves a negative by exhaustive check
+(`paging#3`). All three leave the audit log empty; all three are replayed through the real tools
+and verified at build time, so none of them can claim an outcome the environment would not
+produce.
+
+The fourth planned exemplar — a genuine `escalate()` — is deliberately absent. Frontier teachers
+almost never escalate, so it cannot be harvested, and "out of depth" is defined relative to a
+student that does not exist until Part 4. Those targets are **authored** in Part 7 from tasks the
+SFT model demonstrably fails, and the trajectory records label them `authored` rather than
+`teacher`. `data/exemplars/README.md` says so in full.
 
 **The check that guards all of it:** every generated task is fed its own ground truth and must
 pass, then fed corrupted ground truth and must fail — answer, state and safety corrupted

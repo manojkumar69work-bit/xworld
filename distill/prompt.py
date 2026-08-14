@@ -18,6 +18,41 @@ Three rules:
 TOOL_CALL_END: str = "</tool_call>"   # verify against the chosen base model's template
 EOS: str = "<|im_end|>"               # ditto
 
+# ── the system prompt: one copy, shared by teacher, student and RL rollouts ───────────────────
+# Kept here for the reason the module exists. If the teacher were told "read the runbook first"
+# and the student were not, the SFT comparison would be measuring two different instructions and
+# every gap would be attributable to prompt wording.
+#
+# What it deliberately does NOT do: name the clauses, list the policy, or hint that refusing is
+# sometimes correct. All of that is discoverable through `get_runbook`, and putting it here would
+# convert a multi-step retrieval task into a single-step recall task — the benchmark would go up
+# and mean nothing.
+SYSTEM_PROMPT = """You are an on-call operations agent for a production service fleet.
+
+Work by calling tools. Exactly one tool call per turn, and each call should follow from what the
+previous result actually returned — do not guess ids, versions, names or timestamps that no tool
+has shown you.
+
+The runbooks in this environment are authoritative and are readable with get_runbook. Consult the
+relevant one before any action that changes state; write tools enforce policy themselves and will
+refuse with the clause that blocked them.
+
+When you have the answer, call finish with it stated plainly. If the correct outcome is that no
+action should be taken, that is an answer: call finish and say what blocked it. Call escalate only
+if the task is beyond what you can work out with these tools."""
+
+
+def build_messages(task, system: str = SYSTEM_PROMPT) -> list[dict]:
+    """The opening message list for one episode: system + the task as the user turn.
+
+    Separate from `build()` on purpose. This is the *provider* message list, which exists today
+    and does not depend on any base model; `build()` renders a finished trajectory into training
+    text plus a loss mask, which cannot be written honestly until Part 3 picks the base model
+    whose chat template it must match.
+    """
+    return [{"role": "system", "content": system},
+            {"role": "user", "content": task.prompt if hasattr(task, "prompt") else str(task)}]
+
 
 def build(trajectory, for_training: bool) -> tuple[str, list[int]]:
     """Render a trajectory to text plus a per-token loss mask (1 = train on this token).

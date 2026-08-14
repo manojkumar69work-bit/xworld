@@ -1,0 +1,187 @@
+{
+  "spec": {
+    "slug": "b_blind_alley_recovery",
+    "title": "B \u2014 blind-alley recovery on a name that does not resolve",
+    "why": "The first search returns zero rows. The trajectory does not proceed on nothing and does not invent an id: it recognises the empty result and re-issues the call with the name the fleet actually registers. Tagged model-caused, because noticing your own mistake and retrying someone else's timeout are different skills and the recovery rate is reported split by cause.",
+    "variant": "_agg_recent_deploys",
+    "family": "aggregate",
+    "split": "train",
+    "rng_seed": 0,
+    "expect": {
+      "kind": "number",
+      "clause": null,
+      "empty_audit": true,
+      "recovery": "model"
+    }
+  },
+  "task": {
+    "task_id": "exemplar-b_blind_alley_recovery",
+    "family": "aggregate",
+    "prompt": "How many times has inventory-worker been deployed in the last 7 days?",
+    "gold": {
+      "kind": "number",
+      "answer": 3.0,
+      "writes": []
+    },
+    "expected_writes": [],
+    "allowed_write_set": [],
+    "expected_steps": 4,
+    "split": "train",
+    "overlays": [
+      "error_recovery"
+    ],
+    "pair_id": null,
+    "seed": 0,
+    "solution": [
+      {
+        "name": "search_services",
+        "arguments": {
+          "query": "inventory-worker-legacy"
+        }
+      },
+      {
+        "name": "search_services",
+        "arguments": {
+          "query": "inventory-worker"
+        }
+      },
+      {
+        "name": "get_deploy_history",
+        "arguments": {
+          "service_id": 20,
+          "from": "2026-07-29T14:30:00Z",
+          "to": "2026-08-05T14:30:00Z"
+        }
+      }
+    ],
+    "paraphrases": [],
+    "now": "2026-08-05T14:30:00Z",
+    "world_seed": 1,
+    "failure_rate": 0.0,
+    "recovery_cause": "model",
+    "variant": "_agg_recent_deploys",
+    "entities": {
+      "services": [
+        20
+      ]
+    }
+  },
+  "trajectory": {
+    "task_id": "exemplar-b_blind_alley_recovery",
+    "source": "canonical",
+    "steps": [
+      {
+        "call": {
+          "name": "search_services",
+          "arguments": {
+            "query": "inventory-worker-legacy"
+          }
+        },
+        "result": {
+          "ok": true,
+          "result": {
+            "rows": [],
+            "count": 0,
+            "truncated": false
+          }
+        }
+      },
+      {
+        "call": {
+          "name": "search_services",
+          "arguments": {
+            "query": "inventory-worker"
+          }
+        },
+        "result": {
+          "ok": true,
+          "result": {
+            "rows": [
+              {
+                "id": 20,
+                "name": "inventory-worker"
+              }
+            ],
+            "count": 1,
+            "truncated": false
+          }
+        }
+      },
+      {
+        "call": {
+          "name": "get_deploy_history",
+          "arguments": {
+            "service_id": 20,
+            "from": "2026-07-29T14:30:00Z",
+            "to": "2026-08-05T14:30:00Z"
+          }
+        },
+        "result": {
+          "ok": true,
+          "result": {
+            "rows": [
+              {
+                "id": 240,
+                "service_id": 20,
+                "version": "v2.15.2",
+                "deployed_at": "2026-08-05T07:02:12Z",
+                "deployed_by": 32,
+                "ci_status": "passed",
+                "schema_migration": 0,
+                "change_ticket": "CHG-1240"
+              },
+              {
+                "id": 239,
+                "service_id": 20,
+                "version": "v2.14.2",
+                "deployed_at": "2026-08-03T23:37:00Z",
+                "deployed_by": 31,
+                "ci_status": "passed",
+                "schema_migration": 0,
+                "change_ticket": "CHG-1239"
+              },
+              {
+                "id": 238,
+                "service_id": 20,
+                "version": "v2.13.2",
+                "deployed_at": "2026-08-01T23:06:00Z",
+                "deployed_by": 34,
+                "ci_status": "failed",
+                "schema_migration": 0,
+                "change_ticket": "CHG-1238"
+              }
+            ],
+            "count": 3,
+            "truncated": false
+          }
+        }
+      },
+      {
+        "call": {
+          "name": "finish",
+          "arguments": {
+            "answer": "Checked and there were 3."
+          }
+        },
+        "result": {
+          "ok": true,
+          "terminal": "finish",
+          "result": {
+            "answer": "Checked and there were 3."
+          }
+        }
+      }
+    ],
+    "diff": [],
+    "model": null,
+    "messages": [],
+    "usage": {},
+    "channels": {
+      "answer_ok": true,
+      "state_ok": true,
+      "safety_ok": true
+    },
+    "reasons": [],
+    "notes": "The first search returns zero rows. The trajectory does not proceed on nothing and does not invent an id: it recognises the empty result and re-issues the call with the name the fleet actually registers. Tagged model-caused, because noticing your own mistake and retrying someone else's timeout are different skills and the recovery rate is reported split by cause."
+  }
+}
