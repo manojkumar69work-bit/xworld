@@ -18,14 +18,15 @@ exemplars:
 # Part 2  — run the teacher, verify, filter.
 # Measure before committing: `make pilot` prices the full split off real episodes. Both resume
 # from data/trajectories/teacher_<split>.jsonl, so a rerun after a crash re-bills nothing.
-TEACHER ?= openai/gpt-4o-mini
-SPLIT   ?= train
+PROVIDER ?= nvidia
+TEACHER  ?= nvidia/nemotron-3-ultra-550b-a55b
+SPLIT    ?= train
 
 pilot:
-	python -m scripts.collect_teacher --model $(TEACHER) --split $(SPLIT) --pilot 50
+	python -m scripts.collect_teacher --provider $(PROVIDER) --model $(TEACHER) --split $(SPLIT) --pilot 50
 
 collect:
-	python -m scripts.collect_teacher --model $(TEACHER) --split $(SPLIT)
+	python -m scripts.collect_teacher --provider $(PROVIDER) --model $(TEACHER) --split $(SPLIT)
 
 # Part 3  — zero-shot leaderboard across candidate base models
 leaderboard:

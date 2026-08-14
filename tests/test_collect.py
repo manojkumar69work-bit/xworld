@@ -23,6 +23,8 @@ import pytest
 import xworld_env.tasks as T
 from distill.models import (
     FATAL_HTTP,
+    PROVIDERS,
+    ChatModel,
     FatalProviderError,
     OpenRouterModel,
     Reply,
@@ -135,17 +137,25 @@ def test_resume_skips_exactly_what_is_already_written(tmp_path, tasks, world):
     assert [t.task_id for t in tasks if t.task_id not in already_done(out)][:1] == [tasks[4].task_id]
 
 
-def test_each_model_gets_its_own_output_file(tasks, world):
+def test_each_candidate_gets_its_own_output_file():
     """A teacher bake-off shares a task set, never a file.
 
     Resume keys on task ids alone, so two candidates writing to one file would have the second
     skip everything the first collected and report a comparison of nothing — silently, because
     skipping already-done work is exactly what resume is supposed to do.
+
+    The provider is part of the key, not decoration: `openai/gpt-oss-120b` is genuinely served by
+    both NVIDIA and Groq, and both were live candidates here.
     """
-    names = ["openai/gpt-4o-mini", "anthropic/claude-haiku-4.5", "openai/gpt-4o-mini:batch"]
-    slugs = [slugify(n) for n in names]
-    assert len(set(slugs)) == len(names), slugs
+    candidates = [("openrouter", "openai/gpt-4o-mini"),
+                  ("openrouter", "openai/gpt-4o-mini:batch"),
+                  ("nvidia", "nvidia/nemotron-3-ultra-550b-a55b"),
+                  ("nvidia", "openai/gpt-oss-120b"),
+                  ("groq", "openai/gpt-oss-120b")]
+    slugs = [slugify(p, m) for p, m in candidates]
+    assert len(set(slugs)) == len(candidates), slugs
     assert not any(set("/:") & set(s) for s in slugs), "path or extension separator survived"
+    assert slugify("nvidia", "openai/gpt-oss-120b") != slugify("groq", "openai/gpt-oss-120b")
 
 
 def test_a_half_written_line_is_loud_not_silent(tmp_path):
@@ -315,6 +325,45 @@ def test_the_whole_error_body_is_classified_not_the_shortened_one(monkeypatch):
     model = OpenRouterModel("some/model:free", api_key="test-key", max_retries=5)
     with pytest.raises(FatalProviderError, match="daily free-model quota"):
         model.complete([{"role": "user", "content": "hi"}], [])
+
+
+def test_every_provider_is_reachable_and_distinctly_identified():
+    """Three endpoints, one wire format. The only thing allowed to differ is the Provider record."""
+    assert set(PROVIDERS) == {"openrouter", "nvidia", "groq"}
+    for name, p in PROVIDERS.items():
+        assert p.url.startswith("https://") and p.url.endswith("/chat/completions")
+        assert p.env.endswith("_API_KEY")
+        model = ChatModel("some/model", api_key="test-key", provider=name)
+        assert model.name == f"{name}:some/model", "the provider belongs in the identity"
+    with pytest.raises(ValueError, match="unknown provider"):
+        ChatModel("m", api_key="k", provider="nope")
+
+
+def test_groq_sends_a_browser_agent():
+    """Cloudflare answers urllib's default agent with a 403 'error code: 1010' that is
+    indistinguishable from a rejected key — and it is not one, the same key works with a browser
+    UA. Losing this header would send the next person off rotating credentials."""
+    assert "User-Agent" in PROVIDERS["groq"].headers
+    assert "Mozilla" in PROVIDERS["groq"].headers["User-Agent"]
+
+
+def test_providers_declare_whether_they_price_calls():
+    """`cost` is reported by OpenRouter and by neither of the others. Recording that silence as
+    $0.00 would turn "unpriced" into "free" in a cost extrapolation."""
+    assert PROVIDERS["openrouter"].prices
+    assert not PROVIDERS["nvidia"].prices and not PROVIDERS["groq"].prices
+
+
+def test_an_unpriced_run_reports_no_cost_rather_than_zero(tasks, world):
+    """The summary must not quote $0.00000/task for a provider that never sent a price."""
+    traj = collect_one(tasks[0], _canonical(tasks[0]), world, max_steps=_steps(tasks[0]))
+    traj.usage["priced"] = False
+    stats = summarise([traj])
+    assert stats["priced"] is False
+    assert stats["cost_usd"] is None and stats["cost_per_task"] is None
+
+    traj.usage["priced"] = True
+    assert summarise([traj])["cost_per_task"] is not None
 
 
 def test_a_burst_429_is_still_retried(monkeypatch):

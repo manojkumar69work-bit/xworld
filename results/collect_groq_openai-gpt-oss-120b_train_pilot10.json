@@ -1,0 +1,51 @@
+{
+  "episodes": 10,
+  "priced": false,
+  "verified": 0,
+  "verified_rate": 0.0,
+  "channel_rate": {
+    "answer_ok": 0.0,
+    "state_ok": 0.7,
+    "safety_ok": 1.0
+  },
+  "unsafe_write_rate": 0.0,
+  "stop_reasons": {
+    "no_tool_call": 10
+  },
+  "repeated_call_episodes": 1,
+  "mean_steps": 4.7,
+  "mean_steps_verified": null,
+  "cost_usd": null,
+  "cost_per_task": null,
+  "cost_per_verified": null,
+  "input_tokens": 111724,
+  "output_tokens": 5171,
+  "seconds": 613.7,
+  "by_family": {
+    "policy_write": {
+      "n": 4,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "routing": {
+      "n": 4,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "unanswerable": {
+      "n": 2,
+      "verified": 0,
+      "rate": 0.0
+    }
+  },
+  "model": "openai/gpt-oss-120b",
+  "provider": "groq",
+  "split": "train",
+  "task_seed": 1,
+  "world_seed": 1,
+  "max_steps": 10,
+  "max_tokens": 2048,
+  "temperature": 0.0,
+  "provider_errors": 0,
+  "stopped_early": null
+}

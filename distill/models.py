@@ -31,6 +31,44 @@ from pathlib import Path
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
+# Groq sits behind Cloudflare, which rejects urllib's default `Python-urllib/3.x` agent with a
+# 403 "error code: 1010" that looks exactly like a bad key. It is not: the same key works the
+# moment the request looks like a browser. Recorded here rather than fixed at the call site
+# because the next person to see 1010 will otherwise spend the afternoon rotating credentials.
+BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+
+@dataclass(frozen=True)
+class Provider:
+    """One OpenAI-compatible chat-completions endpoint.
+
+    Three of them ship because the account situation demanded it, not for completeness: an
+    OpenRouter key that runs out of credit does not stop the project if the same loop can point at
+    NVIDIA NIM or Groq. They all speak the same wire format, so the *only* thing that varies is
+    this record — which is the same argument `models.py` makes for `complete()` in the first place.
+    """
+
+    name: str
+    url: str
+    env: str
+    headers: dict = field(default_factory=dict)
+    # Whether the provider returns a real `cost` per call. OpenRouter does; NIM and Groq do not,
+    # and recording their silence as $0.00 would turn "we cannot price this" into a measurement.
+    prices: bool = True
+
+
+PROVIDERS = {
+    p.name: p for p in (
+        Provider("openrouter", OPENROUTER_URL, "OPENROUTER_API_KEY",
+                 {"X-Title": "X-World"}, prices=True),
+        Provider("nvidia", "https://integrate.api.nvidia.com/v1/chat/completions",
+                 "NVIDIA_API_KEY", prices=False),
+        Provider("groq", "https://api.groq.com/openai/v1/chat/completions",
+                 "GROQ_API_KEY", {"User-Agent": BROWSER_UA}, prices=False),
+    )
+}
+
 # Codes that say something about the *account or the model*, not about this request. Retrying is
 # pointless and so is trying the next task: a run out of credit at task 3 is still out of credit at
 # task 600, and a collector that plodded on would write 597 identical errors into the log and
@@ -119,20 +157,26 @@ class ScriptedModel:
                                                       "arguments": json.dumps(args)}}]})
 
 
-class OpenRouterModel:
-    """Chat completions over OpenRouter, with retries that suit a rate-limited free tier.
+class ChatModel:
+    """Chat completions over any OpenAI-compatible endpoint, with retries that suit a free tier.
 
-    `usage` is recorded per call and summed by the loop. OpenRouter reports a real `cost` field
-    even for free models (0.0), which is what makes the Part 2 cost extrapolation a measurement
-    rather than an estimate — so it is passed through verbatim and never recomputed from prices.
+    `usage` is recorded per call and summed by the loop. Where the provider reports a real `cost`
+    field it is passed through verbatim and never recomputed from a price table — that is what
+    makes the Part 2 cost extrapolation a measurement. Where it does not (`Provider.prices` is
+    False), the loop records the absence instead of a zero.
     """
 
-    def __init__(self, model: str, api_key: str | None = None, *, temperature: float = 0.0,
-                 max_tokens: int = 1024, timeout: int = 180, max_retries: int = 5,
-                 extra_body: dict | None = None):
+    def __init__(self, model: str, api_key: str | None = None, *, provider: str = "openrouter",
+                 temperature: float = 0.0, max_tokens: int = 1024, timeout: int = 180,
+                 max_retries: int = 5, extra_body: dict | None = None):
+        if provider not in PROVIDERS:
+            raise ValueError(f"unknown provider {provider!r}; have {sorted(PROVIDERS)}")
+        self.provider = PROVIDERS[provider]
         self.model = model
-        self.name = model
-        self.api_key = api_key or load_api_key()
+        # The provider is part of the identity: `openai/gpt-oss-120b` is served by both NVIDIA and
+        # Groq, and a leaderboard row that named only the model would silently merge two of them.
+        self.name = f"{self.provider.name}:{model}"
+        self.api_key = api_key or load_api_key(self.provider.env)
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout
@@ -153,6 +197,7 @@ class OpenRouterModel:
                  for c in (msg.get("tool_calls") or []) if c.get("type", "function") == "function"]
         usage = dict(data.get("usage") or {})
         usage["model"] = data.get("model", self.model)
+        usage["priced"] = self.provider.prices
         return Reply(text=msg.get("content"), tool_calls=calls, usage=usage,
                      raw_message=msg, finish_reason=choice.get("finish_reason"))
 
@@ -174,10 +219,10 @@ class OpenRouterModel:
         last = None
         for attempt in range(self.max_retries):
             req = urllib.request.Request(
-                OPENROUTER_URL, data=payload,
+                self.provider.url, data=payload,
                 headers={"Authorization": f"Bearer {self.api_key}",
                          "Content-Type": "application/json",
-                         "X-Title": "X-World"})
+                         **self.provider.headers})
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as r:
                     data = json.load(r)
@@ -209,7 +254,15 @@ class OpenRouterModel:
         # str(e), and "giving up after 5 attempts" with no reason sent this exact investigation
         # off to reproduce by hand. Say what actually failed.
         raise RuntimeError(
-            f"{self.model}: giving up after {self.max_retries} attempts — {last}") from last
+            f"{self.name}: giving up after {self.max_retries} attempts — {last}") from last
+
+
+class OpenRouterModel(ChatModel):
+    """`ChatModel` pinned to OpenRouter. Kept because it is the name the rest of the tree uses."""
+
+    def __init__(self, model: str, api_key: str | None = None, **kw):
+        kw.pop("provider", None)
+        super().__init__(model, api_key, provider="openrouter", **kw)
 
 
 def load_api_key(env: str = "OPENROUTER_API_KEY") -> str:

@@ -220,11 +220,18 @@ def _tool_message(provider_call, name: str, result: dict) -> dict:
 def _accumulate(usage: dict, reported: dict) -> None:
     """Sum what the provider actually reported. Never recompute cost from a price table — the
     table drifts, the provider's own number does not, and Part 2's extrapolation is only a
-    measurement if it is measured."""
+    measurement if it is measured.
+
+    `priced` carries that last point into the record. NVIDIA NIM and Groq return no `cost` field
+    at all, and summing their silence into `cost_usd` produces a confident $0.00000/task that
+    reads as "this teacher is free" rather than "this provider did not say". The flag is what lets
+    the summary tell those apart.
+    """
     usage["model_calls"] += 1
     usage["input_tokens"] += reported.get("prompt_tokens") or 0
     usage["output_tokens"] += reported.get("completion_tokens") or 0
     usage["cost_usd"] += float(reported.get("cost") or 0.0)
+    usage["priced"] = usage.get("priced", True) and reported.get("priced", True)
     cached = ((reported.get("prompt_tokens_details") or {}).get("cached_tokens")) or 0
     if cached:
         usage["cached_tokens"] = usage.get("cached_tokens", 0) + cached

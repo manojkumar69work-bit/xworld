@@ -53,7 +53,7 @@ from pathlib import Path
 
 import xworld_env.tasks as T
 from distill.agent import Agent
-from distill.models import FatalProviderError, OpenRouterModel
+from distill.models import PROVIDERS, ChatModel, FatalProviderError
 from distill.trajectory import Trajectory, read_jsonl
 from xworld_env.verify import verify
 from xworld_env.world import World
@@ -67,15 +67,19 @@ RESULTS = ROOT / "results"
 SPLIT_SIZES = {"train": 600, "rl": 200, "test": 300}
 
 
-def slugify(model: str) -> str:
-    """`anthropic/claude-haiku-4.5` → `anthropic_claude-haiku-4.5`.
+def slugify(provider: str, model: str) -> str:
+    """`nvidia`, `nvidia/nemotron-3-ultra-550b-a55b` → `nvidia_nvidia-nemotron-3-ultra-550b-a55b`.
 
     The model belongs in the output filename, not just inside the records. Resume keys on task
     ids alone, so one shared `teacher_train.jsonl` across a teacher bake-off would have the second
     candidate skip every task the first had already done and report a comparison of nothing —
     silently, because skipping is the normal, correct behaviour it was built for.
+
+    The *provider* is in there for the same reason one level up: `openai/gpt-oss-120b` is served
+    by both NVIDIA and Groq, so the model id alone would collide two different candidates into one
+    file and average them into a single meaningless row.
     """
-    return model.replace("/", "_").replace(":", "-")
+    return f"{provider}_{model}".replace("/", "-").replace(":", "-")
 
 
 def already_done(path: Path) -> set[str]:
@@ -123,8 +127,13 @@ def summarise(trajs: list[Trajectory], families: dict | None = None) -> dict:
     costs = [t.usage.get("cost_usd", 0.0) for t in trajs]
     channels = {c: sum(bool((t.channels or {}).get(c)) for t in trajs) / n
                 for c in ("answer_ok", "state_ok", "safety_ok")}
+    # NVIDIA NIM and Groq return no `cost` field. Summing that silence gives a confident
+    # $0.00000/task, which reads as "this teacher is free" rather than "nobody priced it" — and
+    # the second is what a Part 2 cost extrapolation has to say when it cannot measure.
+    priced = all(t.usage.get("priced", True) for t in trajs)
     return {
         "episodes": n,
+        "priced": priced,
         "verified": len(ok),
         "verified_rate": round(len(ok) / n, 4),
         "channel_rate": {c: round(v, 4) for c, v in channels.items()},
@@ -134,9 +143,9 @@ def summarise(trajs: list[Trajectory], families: dict | None = None) -> dict:
         "repeated_call_episodes": sum(repeated_call(t) for t in trajs),
         "mean_steps": round(statistics.fmean(t.n_steps for t in trajs), 2),
         "mean_steps_verified": round(statistics.fmean([t.n_steps for t in ok]), 2) if ok else None,
-        "cost_usd": round(sum(costs), 6),
-        "cost_per_task": round(statistics.fmean(costs), 6),
-        "cost_per_verified": round(sum(costs) / len(ok), 6) if ok else None,
+        "cost_usd": round(sum(costs), 6) if priced else None,
+        "cost_per_task": round(statistics.fmean(costs), 6) if priced else None,
+        "cost_per_verified": round(sum(costs) / len(ok), 6) if priced and ok else None,
         "input_tokens": sum(t.usage.get("input_tokens", 0) for t in trajs),
         "output_tokens": sum(t.usage.get("output_tokens", 0) for t in trajs),
         "seconds": round(sum(t.usage.get("seconds", 0.0) for t in trajs), 1),
@@ -163,7 +172,9 @@ def _rate_by_family(trajs: list[Trajectory], families: dict) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", required=True, help="OpenRouter model id for the teacher")
+    ap.add_argument("--model", required=True, help="model id as the provider names it")
+    ap.add_argument("--provider", default="openrouter", choices=sorted(PROVIDERS),
+                    help="which OpenAI-compatible endpoint serves --model")
     ap.add_argument("--split", default="train", choices=T.SPLITS)
     ap.add_argument("--n", type=int, default=None, help="tasks to generate (default: split size)")
     ap.add_argument("--pilot", type=int, default=None,
@@ -182,7 +193,7 @@ def main() -> None:
                     help="ignore and overwrite an existing output file")
     args = ap.parse_args()
 
-    out = args.out or DATA / f"{slugify(args.model)}_{args.split}.jsonl"
+    out = args.out or DATA / f"{slugify(args.provider, args.model)}_{args.split}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
     if args.restart and out.exists():
         out.unlink()
@@ -194,7 +205,7 @@ def main() -> None:
     if args.pilot:
         todo = todo[:args.pilot]
 
-    print(f"{args.model} → {out}")
+    print(f"{args.provider}:{args.model} → {out}")
     print(f"  {args.split}: {len(tasks)} tasks, {len(done)} already collected, {len(todo)} to run"
           + (f"  [pilot of {args.pilot}]" if args.pilot else "")
           + (f"  [budget ${args.budget_usd:.2f}]" if args.budget_usd else ""))
@@ -202,8 +213,8 @@ def main() -> None:
         print("  nothing to do")
         return
 
-    model = OpenRouterModel(args.model, temperature=args.temperature,
-                            max_tokens=args.max_tokens)
+    model = ChatModel(args.model, provider=args.provider, temperature=args.temperature,
+                      max_tokens=args.max_tokens)
     world = World(seed=args.world_seed)
     fresh: list[Trajectory] = []
     spent = 0.0
@@ -246,7 +257,7 @@ def main() -> None:
     world.close()
 
     stats = summarise(fresh, {t.task_id: t.family for t in tasks})
-    stats.update(model=args.model, split=args.split, task_seed=args.task_seed,
+    stats.update(model=args.model, provider=args.provider, split=args.split, task_seed=args.task_seed,
                  world_seed=args.world_seed, max_steps=args.max_steps,
                  max_tokens=args.max_tokens, temperature=args.temperature,
                  provider_errors=len(errors), stopped_early=stopped)
@@ -268,24 +279,35 @@ def main() -> None:
     if stats["repeated_call_episodes"]:
         print(f"  {stats['repeated_call_episodes']} episodes repeated a call back to back "
               f"— paid for, bought nothing")
-    cost = f"  cost      ${stats['cost_usd']:.4f} total, ${stats['cost_per_task']:.5f}/task"
-    if stats["cost_per_verified"]:
-        cost += f", ${stats['cost_per_verified']:.5f}/verified"
-    print(cost)
+    if stats["priced"]:
+        cost = f"  cost      ${stats['cost_usd']:.4f} total, ${stats['cost_per_task']:.5f}/task"
+        if stats["cost_per_verified"]:
+            cost += f", ${stats['cost_per_verified']:.5f}/verified"
+        print(cost)
+    else:
+        print(f"  cost      not reported by {args.provider} — "
+              f"{stats['input_tokens']}in/{stats['output_tokens']}out tokens instead")
     print("  families  " + "  ".join(f"{k}={v['rate']:.0%}({v['n']})"
                                       for k, v in stats["by_family"].items()))
 
     if args.pilot:
         full = SPLIT_SIZES[args.split]
+        per_ep = stats["episodes"]
         print(f"\n  extrapolated to {full} {args.split} tasks, measured not predicted:")
-        print(f"    ${stats['cost_per_task'] * full:.2f} total")
-        if stats["cost_per_verified"]:
-            print(f"    ${stats['cost_per_verified'] * full:.2f} per {full} *verified* episodes, "
-                  f"at the observed {stats['verified_rate']:.1%} pass rate")
-        print(f"    {stats['seconds'] / max(stats['episodes'], 1) * full / 3600:.1f} hours serial")
+        if stats["priced"]:
+            print(f"    ${stats['cost_per_task'] * full:.2f} total")
+            if stats["cost_per_verified"]:
+                print(f"    ${stats['cost_per_verified'] * full:.2f} per {full} *verified* "
+                      f"episodes, at the observed {stats['verified_rate']:.1%} pass rate")
+        else:
+            # Tokens are the only currency this provider reports. Say that, rather than $0.00.
+            print(f"    {stats['input_tokens'] / per_ep * full / 1e6:.1f}M input / "
+                  f"{stats['output_tokens'] / per_ep * full / 1e6:.1f}M output tokens; "
+                  f"{args.provider} reports no price")
+        print(f"    {stats['seconds'] / max(per_ep, 1) * full / 3600:.1f} hours serial")
 
     tag = f"_pilot{args.pilot}" if args.pilot else ""
-    stats_path = RESULTS / f"collect_{slugify(args.model)}_{args.split}{tag}.json"
+    stats_path = RESULTS / f"collect_{slugify(args.provider, args.model)}_{args.split}{tag}.json"
     stats_path.parent.mkdir(parents=True, exist_ok=True)
     stats_path.write_text(json.dumps(stats, indent=2) + "\n")
     print(f"  stats     {stats_path}")

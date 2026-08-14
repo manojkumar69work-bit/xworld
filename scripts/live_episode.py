@@ -23,7 +23,7 @@ import json
 from pathlib import Path
 
 from distill.agent import Agent
-from distill.models import OpenRouterModel
+from distill.models import PROVIDERS, ChatModel
 from distill.trajectory import Trajectory
 from scripts.build_exemplars import EXEMPLARS_DIR, SPECS
 from xworld_env.tasks import task_from_dict
@@ -58,7 +58,8 @@ def show(traj: Trajectory, gold: Trajectory) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--model", default="nvidia/nemotron-3-nano-30b-a3b:free")
+    ap.add_argument("--model", default="nvidia/nemotron-3-ultra-550b-a55b")
+    ap.add_argument("--provider", default="nvidia", choices=sorted(PROVIDERS))
     ap.add_argument("--exemplar", default="a_policy_refusal",
                     choices=[s.slug for s in SPECS] + ["all"])
     ap.add_argument("--max-steps", type=int, default=10)
@@ -67,7 +68,8 @@ def main() -> None:
     args = ap.parse_args()
 
     slugs = [s.slug for s in SPECS] if args.exemplar == "all" else [args.exemplar]
-    model = OpenRouterModel(args.model, temperature=args.temperature)
+    model = ChatModel(args.model, provider=args.provider,
+                      temperature=args.temperature)
     requests = 0
 
     for slug in slugs:
@@ -81,7 +83,7 @@ def main() -> None:
         requests += traj.usage["model_calls"]
 
         u = traj.usage
-        print(f"\n{slug}  [{args.model}]")
+        print(f"\n{slug}  [{args.provider}:{args.model}]")
         print(f"  prompt: {task.prompt}")
         show(traj, gold)
         print(f"  stop={u['stop']}  steps={traj.n_steps} (canonical {len(gold.steps)})  "
