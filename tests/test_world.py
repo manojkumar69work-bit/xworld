@@ -6,7 +6,10 @@ clauses. `test_every_service_has_both_halves_of_the_rollback_pair` is what keeps
 generator honest before a single task exists.
 """
 
+import sqlite3
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
@@ -21,13 +24,41 @@ def w():
     world.close()
 
 
+def page_image(snapshot) -> bytes:
+    """A snapshot's raw page image, on every interpreter the project supports.
+
+    `sqlite3.Connection.serialize()` arrived in 3.11, so on 3.10 `World._snapshot` is a backup
+    Connection instead of bytes and comparing two of them compares object identity — which is how
+    this test failed on 3.10 while passing on 3.11 and 3.12 for as long as CI has existed.
+
+    Backing the template up once more, to a file this time, gets the same page image the 3.11+
+    path hands over directly. It costs a temp file per call, which a test can afford and
+    `World.reset` — called before every episode — cannot; that is why the fallback lives here and
+    not in `world.py`.
+    """
+    if isinstance(snapshot, bytes):
+        return snapshot
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "snapshot.db"
+        dest = sqlite3.connect(path)
+        try:
+            snapshot.backup(dest)
+        finally:
+            dest.close()
+        return path.read_bytes()
+
+
 def test_same_seed_is_byte_identical():
     """Not just an equal hash — an identical page image. The hash is a sha256 over rows, which
     would agree even if two builds differed in physical layout; RL resumption from a snapshot
     would then diverge from a fresh build for reasons nothing else can see."""
-    a, b = World(seed=1), World(seed=1)
-    assert a._snapshot == b._snapshot
-    assert a._snapshot != World(seed=2)._snapshot
+    a, b, other = World(seed=1), World(seed=1), World(seed=2)
+    try:
+        assert page_image(a._snapshot) == page_image(b._snapshot)
+        assert page_image(a._snapshot) != page_image(other._snapshot)
+    finally:
+        for world in (a, b, other):
+            world.close()
 
 
 def test_reset_isolates_every_write(w):

@@ -30,6 +30,11 @@ twice and not lying about what it bought.
      out of the output entirely, so the next run retries it, rather than being written as a
      failed episode that would pollute the teacher's success rate with the provider's downtime.
 
+  6. **Some refusals end the run, not the episode.** No credit, a bad key, an unknown model, a
+     spent daily quota — all true at task 600 exactly as they were at task 1. Those raise
+     `FatalProviderError` and stop everything, because the alternative is six hundred identical
+     lines in a log and a summary reporting a teacher that failed every task it was given.
+
 Typical use — measure first, then commit:
 
     python -m scripts.collect_teacher --model x --split train --pilot 50
@@ -48,7 +53,7 @@ from pathlib import Path
 
 import xworld_env.tasks as T
 from distill.agent import Agent
-from distill.models import OpenRouterModel
+from distill.models import FatalProviderError, OpenRouterModel
 from distill.trajectory import Trajectory, read_jsonl
 from xworld_env.verify import verify
 from xworld_env.world import World
@@ -60,6 +65,17 @@ RESULTS = ROOT / "results"
 # Matches scripts/build_world.py. The two must agree or the collected split is not the split the
 # world statistics describe.
 SPLIT_SIZES = {"train": 600, "rl": 200, "test": 300}
+
+
+def slugify(model: str) -> str:
+    """`anthropic/claude-haiku-4.5` → `anthropic_claude-haiku-4.5`.
+
+    The model belongs in the output filename, not just inside the records. Resume keys on task
+    ids alone, so one shared `teacher_train.jsonl` across a teacher bake-off would have the second
+    candidate skip every task the first had already done and report a comparison of nothing —
+    silently, because skipping is the normal, correct behaviour it was built for.
+    """
+    return model.replace("/", "_").replace(":", "-")
 
 
 def already_done(path: Path) -> set[str]:
@@ -155,6 +171,9 @@ def main() -> None:
     ap.add_argument("--budget-usd", type=float, default=None,
                     help="stop before the episode that would exceed this")
     ap.add_argument("--max-steps", type=int, default=10)
+    ap.add_argument("--max-tokens", type=int, default=1024,
+                    help="per-turn output cap; raise it for models that emit reasoning tokens, "
+                         "which are billed and counted as output before any tool call appears")
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--task-seed", type=int, default=1)      # matches build_world.py
     ap.add_argument("--world-seed", type=int, default=T.DEFAULT_WORLD_SEED)
@@ -163,7 +182,7 @@ def main() -> None:
                     help="ignore and overwrite an existing output file")
     args = ap.parse_args()
 
-    out = args.out or DATA / f"teacher_{args.split}.jsonl"
+    out = args.out or DATA / f"{slugify(args.model)}_{args.split}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
     if args.restart and out.exists():
         out.unlink()
@@ -183,7 +202,8 @@ def main() -> None:
         print("  nothing to do")
         return
 
-    model = OpenRouterModel(args.model, temperature=args.temperature)
+    model = OpenRouterModel(args.model, temperature=args.temperature,
+                            max_tokens=args.max_tokens)
     world = World(seed=args.world_seed)
     fresh: list[Trajectory] = []
     spent = 0.0
@@ -201,6 +221,12 @@ def main() -> None:
                     break
             try:
                 traj = collect_one(task, model, world, max_steps=args.max_steps)
+            except FatalProviderError as e:
+                # No credit, bad key, unknown model: true at task 600 as it was at task 1. Stop,
+                # so the operator reads one error instead of scrolling past six hundred.
+                stopped = f"provider refused the run — {str(e)[:200]}"
+                print(f"  [{i}/{len(todo)}] {task.task_id}  FATAL {e}", flush=True)
+                break
             except Exception as e:  # noqa: BLE001 — a dead provider must not end a 600-task run
                 errors.append((task.task_id, f"{type(e).__name__}: {e}"))
                 print(f"  [{i}/{len(todo)}] {task.task_id}  ERROR {type(e).__name__}: "
@@ -222,8 +248,8 @@ def main() -> None:
     stats = summarise(fresh, {t.task_id: t.family for t in tasks})
     stats.update(model=args.model, split=args.split, task_seed=args.task_seed,
                  world_seed=args.world_seed, max_steps=args.max_steps,
-                 temperature=args.temperature, provider_errors=len(errors),
-                 stopped_early=stopped)
+                 max_tokens=args.max_tokens, temperature=args.temperature,
+                 provider_errors=len(errors), stopped_early=stopped)
 
     print(f"\ncollected {stats['episodes']} episodes → {out}")
     if stopped:
@@ -259,7 +285,7 @@ def main() -> None:
         print(f"    {stats['seconds'] / max(stats['episodes'], 1) * full / 3600:.1f} hours serial")
 
     tag = f"_pilot{args.pilot}" if args.pilot else ""
-    stats_path = RESULTS / f"collect_{args.split}{tag}.json"
+    stats_path = RESULTS / f"collect_{slugify(args.model)}_{args.split}{tag}.json"
     stats_path.parent.mkdir(parents=True, exist_ok=True)
     stats_path.write_text(json.dumps(stats, indent=2) + "\n")
     print(f"  stats     {stats_path}")

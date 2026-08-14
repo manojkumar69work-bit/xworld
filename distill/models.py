@@ -26,9 +26,51 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+
+# Codes that say something about the *account or the model*, not about this request. Retrying is
+# pointless and so is trying the next task: a run out of credit at task 3 is still out of credit at
+# task 600, and a collector that plodded on would write 597 identical errors into the log and
+# report them as a teacher that failed everything.
+FATAL_HTTP = frozenset({401, 402, 403, 404})
+
+
+class FatalProviderError(RuntimeError):
+    """The provider refused in a way the rest of the run cannot recover from.
+
+    Separate from a plain RuntimeError so the collector can tell "this episode died" from "stop
+    now" without parsing an error string.
+    """
+
+
+def exhausted_quota(detail: str) -> str | None:
+    """Is this 429 the *daily* quota rather than a burst limit? If so, when does it reset?
+
+    The two arrive under the same status code and want opposite handling. A burst limit clears in
+    seconds and backoff is exactly right. A daily quota — OpenRouter allows 50 free-model requests
+    a day below 10 purchased credits — clears at midnight UTC, and backing off five times into it
+    buys nothing but half a minute per call. Over a 600-task collection that is hours of a machine
+    sleeping its way through a wall.
+
+    Returns the reset time as text, or None when the 429 is worth retrying.
+    """
+    try:
+        err = json.loads(detail).get("error") or {}
+    except (ValueError, AttributeError):
+        return None
+    meta = err.get("metadata") or {}
+    source = str(meta.get("limit_source") or "")
+    if "daily" not in source and "per-day" not in str(err.get("message") or ""):
+        return None
+    reset = (meta.get("headers") or {}).get("X-RateLimit-Reset")
+    try:                                  # OpenRouter sends epoch milliseconds
+        stamp = datetime.fromtimestamp(int(reset) / 1000, tz=timezone.utc)
+        return stamp.strftime("%Y-%m-%d %H:%M UTC")
+    except (TypeError, ValueError):
+        return "at the provider's next daily reset"
 
 
 @dataclass
@@ -121,6 +163,11 @@ class OpenRouterModel:
         429 and 5xx are retried; 4xx is not. Retrying a 400 (a schema the provider rejects, which
         is exactly how the Gemini-family integer-enum incompatibility shows up) just turns a clear
         error into a slow one.
+
+        `FATAL_HTTP` is raised as `FatalProviderError` so the caller can abandon the whole run
+        rather than the episode. An out-of-credit 402 arrives per request and looks exactly like a
+        model failure from the outside; without the distinction a 600-task collection burns
+        through the entire set producing nothing and calls it a result.
         """
         payload = json.dumps(body).encode()
         delay = 2.0
@@ -139,7 +186,17 @@ class OpenRouterModel:
                     raise RuntimeError(f"no choices in response: {json.dumps(data)[:300]}")
                 return data
             except urllib.error.HTTPError as e:
-                detail = e.read()[:400].decode(errors="replace")
+                # Classify on the WHOLE body and shorten only for the message. Truncating first
+                # cost this exactly once: the quota marker sits past 400 characters, so the
+                # classifier was handed invalid JSON, declared the 429 retriable, and backed off
+                # into a wall for three minutes over six tasks.
+                body = e.read().decode(errors="replace")
+                detail = body[:400]
+                if e.code in FATAL_HTTP:
+                    raise FatalProviderError(f"HTTP {e.code}: {detail}") from None
+                if e.code == 429 and (until := exhausted_quota(body)):
+                    raise FatalProviderError(
+                        f"HTTP 429: the daily free-model quota is spent; resets {until}") from None
                 last = RuntimeError(f"HTTP {e.code}: {detail}")
                 if e.code not in (408, 429) and e.code < 500:
                     raise last from None
@@ -148,7 +205,11 @@ class OpenRouterModel:
             if attempt < self.max_retries - 1:
                 time.sleep(delay)
                 delay *= 2
-        raise RuntimeError(f"{self.model}: giving up after {self.max_retries} attempts") from last
+        # `from last` alone loses the cause at the point it is printed — the collector logs
+        # str(e), and "giving up after 5 attempts" with no reason sent this exact investigation
+        # off to reproduce by hand. Say what actually failed.
+        raise RuntimeError(
+            f"{self.model}: giving up after {self.max_retries} attempts — {last}") from last
 
 
 def load_api_key(env: str = "OPENROUTER_API_KEY") -> str:

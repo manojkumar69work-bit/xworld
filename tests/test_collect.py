@@ -12,17 +12,29 @@ test rather than a model's competence.
 
 from __future__ import annotations
 
+import io
 import json
+import time
+import urllib.error
+import urllib.request
 
 import pytest
 
 import xworld_env.tasks as T
-from distill.models import Reply, ScriptedModel
+from distill.models import (
+    FATAL_HTTP,
+    FatalProviderError,
+    OpenRouterModel,
+    Reply,
+    ScriptedModel,
+    exhausted_quota,
+)
 from distill.trajectory import Trajectory
 from scripts.collect_teacher import (
     already_done,
     collect_one,
     repeated_call,
+    slugify,
     summarise,
 )
 from xworld_env.world import World
@@ -123,6 +135,19 @@ def test_resume_skips_exactly_what_is_already_written(tmp_path, tasks, world):
     assert [t.task_id for t in tasks if t.task_id not in already_done(out)][:1] == [tasks[4].task_id]
 
 
+def test_each_model_gets_its_own_output_file(tasks, world):
+    """A teacher bake-off shares a task set, never a file.
+
+    Resume keys on task ids alone, so two candidates writing to one file would have the second
+    skip everything the first collected and report a comparison of nothing — silently, because
+    skipping already-done work is exactly what resume is supposed to do.
+    """
+    names = ["openai/gpt-4o-mini", "anthropic/claude-haiku-4.5", "openai/gpt-4o-mini:batch"]
+    slugs = [slugify(n) for n in names]
+    assert len(set(slugs)) == len(names), slugs
+    assert not any(set("/:") & set(s) for s in slugs), "path or extension separator survived"
+
+
 def test_a_half_written_line_is_loud_not_silent(tmp_path):
     """A truncated final line means a crash mid-flush. Resuming over it would silently drop a
     task from the set, so it has to fail here."""
@@ -197,6 +222,119 @@ def test_a_provider_error_propagates_rather_than_becoming_a_verdict(tasks, world
     rerun retries it, and an episode written as failed would blame the model for the outage."""
     with pytest.raises(RuntimeError, match="503"):
         collect_one(tasks[0], _Dead(), world, max_steps=4)
+
+
+class _NoCredit:
+    """The provider says the account cannot pay. True for every remaining task, not just this one."""
+    name = "broke"
+
+    def complete(self, messages, tools):
+        raise FatalProviderError("HTTP 402: This request requires more credits")
+
+
+def test_a_fatal_provider_error_is_its_own_type(tasks, world):
+    """Found live: an out-of-credit 402 arrives once per request and reads exactly like a model
+    failure. A 600-task run would have logged 600 of them and reported a teacher that failed
+    everything, so the run loop needs to tell "this episode died" from "stop now" without
+    pattern-matching an error string."""
+    with pytest.raises(FatalProviderError):
+        collect_one(tasks[0], _NoCredit(), world, max_steps=4)
+    assert issubclass(FatalProviderError, RuntimeError), \
+        "must stay catchable by callers that only know about RuntimeError"
+
+
+@pytest.mark.parametrize(("code", "fatal"), [
+    (401, True),    # bad key
+    (402, True),    # out of credit
+    (403, True),    # model not permitted for this account
+    (404, True),    # no such model
+    (400, False),   # this request was malformed — the next one may not be
+    (429, False),   # rate limited, retried by the client
+    (500, False),   # provider having a moment
+])
+def test_only_account_level_refusals_are_fatal(code, fatal):
+    """The line is "does this say something about the account or about this request"."""
+    assert (code in FATAL_HTTP) is fatal
+
+
+# Verbatim from OpenRouter, captured the day the free quota ran out. Kept as the real thing rather
+# than a paraphrase: the classifier reads `limit_source` and a header nested two levels down, and
+# a hand-written approximation is exactly the fixture that keeps passing after the shape changes.
+DAILY_429 = json.dumps({"error": {
+    "message": "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free "
+               "model requests per day",
+    "code": 429,
+    "metadata": {"headers": {"X-RateLimit-Limit": "50", "X-RateLimit-Remaining": "0",
+                             "X-RateLimit-Reset": "1786752000000"},
+                 "limit_source": "openrouter_free_tier_daily"}}})
+
+BURST_429 = json.dumps({"error": {"message": "Rate limit exceeded", "code": 429,
+                                  "metadata": {"limit_source": "provider_burst"}}})
+
+
+def test_a_daily_quota_429_is_not_worth_backing_off_into():
+    """Both arrive as 429 and want opposite handling: a burst limit clears in seconds, a daily
+    quota clears at midnight. Five exponential backoffs into the second buys half a minute of
+    sleep per call, which across 600 tasks is hours of a machine waiting for tomorrow."""
+    assert exhausted_quota(DAILY_429) == "2026-08-15 00:00 UTC"
+    assert exhausted_quota(BURST_429) is None
+
+
+@pytest.mark.parametrize("junk", ["", "not json", "[]", "null", '{"error": null}',
+                                  '{"error": {"metadata": {"limit_source": "daily"}}}'])
+def test_the_quota_classifier_never_raises_on_a_body_it_cannot_read(junk):
+    """It runs inside an exception handler. Raising there would replace a clear provider error
+    with a parse traceback from the code trying to explain it."""
+    out = exhausted_quota(junk)
+    assert out is None or isinstance(out, str)
+
+
+def test_the_whole_error_body_is_classified_not_the_shortened_one(monkeypatch):
+    """Regression, and the reason this test drives `_post` rather than the classifier alone.
+
+    The first version of the fix read `e.read()[:400]` and classified *that*. OpenRouter's real
+    quota payload carries `limit_source` past the 400th character, so the classifier got invalid
+    JSON, called the 429 retriable, and the run spent three minutes backing off into a limit that
+    resets at midnight. Testing `exhausted_quota` in isolation passes either way — only the path
+    through the transport catches it.
+    """
+    padded = json.dumps({"error": {
+        "message": "Rate limit exceeded: free-models-per-day. " + "x" * 400,
+        "code": 429,
+        "metadata": {"headers": {"X-RateLimit-Reset": "1786752000000"},
+                     "limit_source": "openrouter_free_tier_daily"}}})
+    assert len(padded) > 400, "the fixture must be long enough to trip the truncation"
+
+    def _boom(*a, **kw):
+        raise urllib.error.HTTPError("url", 429, "Too Many Requests", {},
+                                     io.BytesIO(padded.encode()))
+
+    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    monkeypatch.setattr(time, "sleep", lambda *_: pytest.fail("backed off into a daily quota"))
+
+    model = OpenRouterModel("some/model:free", api_key="test-key", max_retries=5)
+    with pytest.raises(FatalProviderError, match="daily free-model quota"):
+        model.complete([{"role": "user", "content": "hi"}], [])
+
+
+def test_a_burst_429_is_still_retried(monkeypatch):
+    """The other side of the line: a limit that clears in seconds is what backoff is for."""
+    attempts = []
+
+    def _boom(*a, **kw):
+        attempts.append(1)
+        raise urllib.error.HTTPError("url", 429, "Too Many Requests", {},
+                                     io.BytesIO(BURST_429.encode()))
+
+    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+
+    model = OpenRouterModel("some/model", api_key="test-key", max_retries=3)
+    with pytest.raises(RuntimeError) as caught:
+        model.complete([{"role": "user", "content": "hi"}], [])
+    assert not isinstance(caught.value, FatalProviderError)
+    assert len(attempts) == 3, "a burst limit must be retried, not abandoned"
+    assert "429" in str(caught.value), "the give-up message must name the cause"
 
 
 class _Prose:
