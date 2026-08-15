@@ -84,6 +84,39 @@ class FatalProviderError(RuntimeError):
     """
 
 
+class ToolUseFailed(RuntimeError):
+    """The provider rejected the turn because the model would not produce a tool call.
+
+    Carries the prose the model wrote instead, so the episode can end the way it would have ended
+    on a provider that simply returned it.
+    """
+
+    def __init__(self, message: str, text: str = ""):
+        super().__init__(message)
+        self.text = text
+
+
+def tool_use_failed(detail: str) -> str | None:
+    """Is this 400 a model that would not call a tool, rather than a request the provider hated?
+
+    Groq does not enforce `tool_choice: "required"` — it answers 400 `tool_use_failed` and puts
+    what the model wrote into `failed_generation`. That is the same episode outcome as an
+    unconstrained `no_tool_call`: the model answered without calling anything. Left as a generic
+    400 it becomes a *provider* error, and provider errors are deliberately left out of the output
+    file so a rerun retries them — so the run would retry it forever, and the model's formatting
+    failure would be recorded as the provider's downtime.
+
+    Returns the prose (possibly empty) when that is what happened, None when it is a real 400.
+    """
+    try:
+        err = json.loads(detail).get("error") or {}
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(err, dict) or err.get("code") != "tool_use_failed":
+        return None
+    return str(err.get("failed_generation") or "")
+
+
 def exhausted_quota(detail: str) -> str | None:
     """Is this 429 the *daily* quota rather than a burst limit? If so, when does it reset?
 
@@ -193,7 +226,14 @@ class ChatModel:
         body = {"model": self.model, "messages": messages, "tools": tools,
                 "tool_choice": self.tool_choice, "temperature": self.temperature,
                 "max_tokens": self.max_tokens, **self.extra_body}
-        data = self._post(body)
+        try:
+            data = self._post(body)
+        except ToolUseFailed as e:
+            # A turn with no tool call, delivered as a rejection. Returned rather than raised so it
+            # lands in the collector as the episode outcome it is, in the denominator, with the
+            # provider's own word for why in `finish_reason`.
+            return Reply(text=e.text, usage={"priced": self.provider.prices},
+                         finish_reason="tool_use_failed")
         choice = data["choices"][0]
         msg = choice.get("message") or {}
         # `id` is carried through because the tool result has to be echoed back under the same
@@ -219,6 +259,9 @@ class ChatModel:
         rather than the episode. An out-of-credit 402 arrives per request and looks exactly like a
         model failure from the outside; without the distinction a 600-task collection burns
         through the entire set producing nothing and calls it a result.
+
+        One 400 is not an error at all: `tool_use_failed` is a model that would not call a tool,
+        raised as `ToolUseFailed` for `complete` to turn back into the empty turn it describes.
         """
         payload = json.dumps(body).encode()
         delay = 2.0
@@ -248,6 +291,8 @@ class ChatModel:
                 if e.code == 429 and (until := exhausted_quota(body)):
                     raise FatalProviderError(
                         f"HTTP 429: the daily free-model quota is spent; resets {until}") from None
+                if e.code == 400 and (prose := tool_use_failed(body)) is not None:
+                    raise ToolUseFailed(f"HTTP 400: {detail}", prose) from None
                 last = RuntimeError(f"HTTP {e.code}: {detail}")
                 if e.code not in (408, 429) and e.code < 500:
                     raise last from None

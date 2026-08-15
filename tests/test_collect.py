@@ -29,7 +29,9 @@ from distill.models import (
     OpenRouterModel,
     Reply,
     ScriptedModel,
+    ToolUseFailed,
     exhausted_quota,
+    tool_use_failed,
 )
 from distill.trajectory import Trajectory
 from scripts.collect_teacher import (
@@ -381,6 +383,79 @@ def test_the_whole_error_body_is_classified_not_the_shortened_one(monkeypatch):
     model = OpenRouterModel("some/model:free", api_key="test-key", max_retries=5)
     with pytest.raises(FatalProviderError, match="daily free-model quota"):
         model.complete([{"role": "user", "content": "hi"}], [])
+
+
+# Verbatim from Groq, answering `tool_choice: "required"` on openai/gpt-oss-120b. Kept whole for
+# the same reason as DAILY_429: the classifier reads `code` and `failed_generation`, and a
+# hand-trimmed approximation is the fixture that keeps passing after the shape moves.
+TOOL_USE_FAILED_400 = json.dumps({"error": {
+    "message": "Failed to call a function. Please adjust your prompt.",
+    "type": "invalid_request_error",
+    "code": "tool_use_failed",
+    "failed_generation": "The alert cannot be silenced: no open incident covers payments-api, so "
+                         "clause 1 of the alerting runbook blocks it."}})
+
+MALFORMED_400 = json.dumps({"error": {
+    "message": "Invalid 'tools[0].function.parameters': integer enum is not supported",
+    "type": "invalid_request_error", "code": "invalid_value"}})
+
+
+def _post_400(monkeypatch, body: str):
+    def _boom(*a, **kw):
+        raise urllib.error.HTTPError("url", 400, "Bad Request", {}, io.BytesIO(body.encode()))
+
+    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    monkeypatch.setattr(time, "sleep", lambda *_: pytest.fail("backed off into a 400"))
+
+
+def test_a_refused_tool_choice_is_the_models_failure_not_the_providers(monkeypatch):
+    """Groq does not enforce `tool_choice: "required"` — it rejects the request with a 400 and
+    hands back what the model wrote instead.
+
+    That is the same episode outcome as an unconstrained `no_tool_call`, and it has to be recorded
+    as one. Left as a provider error the task is dropped from the output file so a rerun retries
+    it — forever, since the model will do the same thing every time — and the teacher's formatting
+    failure is filed as the provider's downtime.
+    """
+    _post_400(monkeypatch, TOOL_USE_FAILED_400)
+    model = ChatModel("openai/gpt-oss-120b", api_key="k", provider="groq",
+                      tool_choice="required", max_retries=5)
+    reply = model.complete([{"role": "user", "content": "hi"}], [])
+
+    assert reply.tool_calls == []
+    assert "clause 1" in reply.text, "what the model wrote is the taxonomy's evidence"
+    assert reply.finish_reason == "tool_use_failed"
+
+
+def test_a_refused_tool_choice_ends_the_episode_in_the_denominator(tasks, world, monkeypatch):
+    """The whole point of the previous test, one level up: it is collected, not skipped."""
+    _post_400(monkeypatch, TOOL_USE_FAILED_400)
+    model = ChatModel("openai/gpt-oss-120b", api_key="k", provider="groq", tool_choice="required")
+    traj = collect_one(tasks[0], model, world, max_steps=4)
+
+    assert traj.usage["stop"] == "no_tool_call"
+    assert traj.usage["finish_reason"] == "tool_use_failed"
+    assert not traj.verified()
+    assert summarise([traj])["episodes"] == 1
+
+
+def test_a_plain_400_is_still_an_error(monkeypatch):
+    """The counterpart. A schema the provider rejects — the Gemini integer-enum incompatibility is
+    the live example — must not be laundered into an empty model turn."""
+    _post_400(monkeypatch, MALFORMED_400)
+    model = ChatModel("m", api_key="k", provider="groq", tool_choice="required")
+    with pytest.raises(RuntimeError) as caught:
+        model.complete([{"role": "user", "content": "hi"}], [])
+    assert not isinstance(caught.value, ToolUseFailed)
+    assert "400" in str(caught.value)
+
+
+@pytest.mark.parametrize("junk", ["", "not json", "[]", "null", '{"error": null}',
+                                  '{"error": "tool_use_failed"}', '{"error": {}}'])
+def test_the_tool_use_classifier_never_raises_on_a_body_it_cannot_read(junk):
+    """It runs inside an exception handler, same as the quota classifier."""
+    out = tool_use_failed(junk)
+    assert out is None or isinstance(out, str)
 
 
 def test_every_provider_is_reachable_and_distinctly_identified():
