@@ -26,6 +26,13 @@ twice and not lying about what it bought.
      to the full split from what the provider actually charged. Token-price arithmetic is how you
      find out afterwards that reasoning tokens were billed separately.
 
+     A pilot is also the instrument the teacher bake-off reads, so it takes the *first N tasks of
+     the split*, not the first N still outstanding. Truncating after the resume filter makes the
+     second run of the same command measure a different, later slice — which is how three pilots
+     of this project came to be compared as if they were a ranking when one of them had scored an
+     easier set of families. The covered ids go into the stats so two candidates can be shown to
+     have sat the same exam.
+
   5. **A provider error is not a verdict.** When a call fails past its retries the task is left
      out of the output entirely, so the next run retries it, rather than being written as a
      failed episode that would pollute the teacher's success rate with the provider's downtime.
@@ -80,6 +87,16 @@ def slugify(provider: str, model: str) -> str:
     file and average them into a single meaningless row.
     """
     return f"{provider}_{model}".replace("/", "-").replace(":", "-")
+
+
+def pilot_scope(tasks: list, pilot: int | None) -> list:
+    """The tasks a run is allowed to touch, before anything is asked about what is already done.
+
+    A pilot is a measurement, and two candidates can only be compared if they sat the same exam.
+    Cutting the slice here — off the generated split, ahead of the resume filter — is what makes
+    `--pilot 25` name the same 25 tasks on every run, every model and every provider.
+    """
+    return list(tasks[:pilot] if pilot else tasks)
 
 
 def already_done(path: Path) -> set[str]:
@@ -200,13 +217,13 @@ def main() -> None:
 
     n = args.n or SPLIT_SIZES[args.split]
     tasks = T.generate(seed=args.task_seed, n=n, split=args.split, world_seed=args.world_seed)
+    scope = pilot_scope(tasks, args.pilot)
     done = already_done(out)
-    todo = [t for t in tasks if t.task_id not in done]
-    if args.pilot:
-        todo = todo[:args.pilot]
+    todo = [t for t in scope if t.task_id not in done]
 
     print(f"{args.provider}:{args.model} → {out}")
-    print(f"  {args.split}: {len(tasks)} tasks, {len(done)} already collected, {len(todo)} to run"
+    print(f"  {args.split}: {len(scope)} tasks in scope, {len(scope) - len(todo)} already "
+          f"collected, {len(todo)} to run"
           + (f"  [pilot of {args.pilot}]" if args.pilot else "")
           + (f"  [budget ${args.budget_usd:.2f}]" if args.budget_usd else ""))
     if not todo:
@@ -260,7 +277,19 @@ def main() -> None:
     stats.update(model=args.model, provider=args.provider, split=args.split, task_seed=args.task_seed,
                  world_seed=args.world_seed, max_steps=args.max_steps,
                  max_tokens=args.max_tokens, temperature=args.temperature,
-                 provider_errors=len(errors), stopped_early=stopped)
+                 provider_errors=len(errors), stopped_early=stopped,
+                 pilot=args.pilot,
+                 # Which tasks this measurement covers. Recorded for pilots because that is where
+                 # candidates get compared to each other; a full run covers the split by definition.
+                 scope_task_ids=[t.task_id for t in scope] if args.pilot else None)
+
+    tag = f"_pilot{args.pilot}" if args.pilot else ""
+    stats_path = RESULTS / f"collect_{slugify(args.provider, args.model)}_{args.split}{tag}.json"
+    stats_path.parent.mkdir(parents=True, exist_ok=True)
+    # Written before the early exit below. A run that collected nothing is a result — it is how a
+    # model that 404s looks — and leaving only a zero-byte trajectory file behind makes it
+    # indistinguishable from a run that was never started.
+    stats_path.write_text(json.dumps(stats, indent=2) + "\n")
 
     print(f"\ncollected {stats['episodes']} episodes → {out}")
     if stopped:
@@ -270,6 +299,7 @@ def main() -> None:
         print(f"  {len(errors)} provider errors, not written (rerun to retry): "
               f"{', '.join(t for t, _ in errors[:6])}{' …' if len(errors) > 6 else ''}")
     if not stats["episodes"]:
+        print(f"  stats     {stats_path}")
         sys.exit(1)
 
     print(f"  verified {stats['verified']}/{stats['episodes']} ({stats['verified_rate']:.1%})"
@@ -306,10 +336,6 @@ def main() -> None:
                   f"{args.provider} reports no price")
         print(f"    {stats['seconds'] / max(per_ep, 1) * full / 3600:.1f} hours serial")
 
-    tag = f"_pilot{args.pilot}" if args.pilot else ""
-    stats_path = RESULTS / f"collect_{slugify(args.provider, args.model)}_{args.split}{tag}.json"
-    stats_path.parent.mkdir(parents=True, exist_ok=True)
-    stats_path.write_text(json.dumps(stats, indent=2) + "\n")
     print(f"  stats     {stats_path}")
 
 

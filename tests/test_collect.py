@@ -35,6 +35,7 @@ from distill.trajectory import Trajectory
 from scripts.collect_teacher import (
     already_done,
     collect_one,
+    pilot_scope,
     repeated_call,
     slugify,
     summarise,
@@ -156,6 +157,28 @@ def test_each_candidate_gets_its_own_output_file():
     assert len(set(slugs)) == len(candidates), slugs
     assert not any(set("/:") & set(s) for s in slugs), "path or extension separator survived"
     assert slugify("nvidia", "openai/gpt-oss-120b") != slugify("groq", "openai/gpt-oss-120b")
+
+
+def test_a_pilot_measures_the_same_tasks_on_every_candidate(tmp_path):
+    """Regression, and the reason the pilot slice is cut before the resume filter.
+
+    The first version truncated the *outstanding* list, so a second `--pilot 10` against a file
+    that already held ten episodes measured tasks 10-19. That is how this project's three pilots
+    came to be read as a 60/30/0 ranking when one candidate had been scored on a later, easier
+    slice of families — a comparison of two different exams, reported as one leaderboard.
+    """
+    full = T.generate(seed=1, n=40, split="train")
+    assert [t.task_id for t in pilot_scope(full, 10)] == [t.task_id for t in full[:10]]
+    assert [t.task_id for t in pilot_scope(full, None)] == [t.task_id for t in full]
+
+    out = tmp_path / "teacher.jsonl"
+    out.write_text("".join(json.dumps({"task_id": t.task_id, "source": "teacher"}) + "\n"
+                           for t in full[:4]))
+
+    # What a resumed pilot still owes is a subset of the original slice — never a later one.
+    done = already_done(out)
+    todo = [t.task_id for t in pilot_scope(full, 10) if t.task_id not in done]
+    assert todo == [t.task_id for t in full[4:10]]
 
 
 def test_a_half_written_line_is_loud_not_silent(tmp_path):
