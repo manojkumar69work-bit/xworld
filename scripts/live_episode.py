@@ -63,13 +63,19 @@ def main() -> None:
     ap.add_argument("--exemplar", default="a_policy_refusal",
                     choices=[s.slug for s in SPECS] + ["all"])
     ap.add_argument("--max-steps", type=int, default=10)
+    ap.add_argument("--max-tokens", type=int, default=2048,
+                    help="reasoning models spend this before a call appears; too low arrives as "
+                         "no_tool_call with finish_reason=length")
     ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument("--tool-choice", default="auto", choices=("auto", "required"),
+                    help="preflight the setting the collection run will actually use — not every "
+                         "provider enforces `required`, and one of them rejects the request")
     ap.add_argument("--save", type=Path, default=None, help="append the trajectory as JSONL")
     args = ap.parse_args()
 
     slugs = [s.slug for s in SPECS] if args.exemplar == "all" else [args.exemplar]
-    model = ChatModel(args.model, provider=args.provider,
-                      temperature=args.temperature)
+    model = ChatModel(args.model, provider=args.provider, temperature=args.temperature,
+                      max_tokens=args.max_tokens, tool_choice=args.tool_choice)
     requests = 0
 
     for slug in slugs:
