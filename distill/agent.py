@@ -10,6 +10,15 @@ assumed:
      not get a "please emit a tool call" reminder. A nudge is a harness intervention, and a
      harness that rescues weak formatters reports a tool-call validity number that belongs to the
      harness. `formatting_failure` is a real failure mode of small models and Part 5 measures it.
+
+     The line is *the conversation*, not the request. The harness never writes a message the model
+     did not earn; decoding settings — `temperature`, `max_tokens`, `tool_choice` — are the
+     caller's, they add no token to `messages` and say nothing about the task, and every one of
+     them is recorded on the trajectory that was produced under it. Collection may set
+     `tool_choice="required"` to stop a reasoning teacher narrating its answer instead of calling
+     `finish`. Evaluation may not, ever: `no_tool_call` is a category the student is scored on.
+     Nor may RL rollouts, unless the same constraint is applied inside the logprob computation —
+     the argument `tool_grammar()` already makes in `xworld_env/tools.py`.
   2. **One call per turn.** A model that emits parallel calls has the first executed and the rest
      recorded as dropped. This environment's steps are sequential by construction — step N+1 is
      chosen from what step N returned — so honouring parallel calls would make step counts
@@ -68,7 +77,11 @@ class Agent:
         """
         self.messages = build_messages(task, self.system)
         self.steps = []
-        usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "model_calls": 0}
+        usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "model_calls": 0,
+                 # What the sampler was told. A trajectory collected under a forced tool call is
+                 # not the same measurement as a free one, and nothing downstream can tell them
+                 # apart after the fact.
+                 "tool_choice": getattr(self.model, "tool_choice", None)}
         stop = None
         started = time.perf_counter()
 
@@ -80,6 +93,11 @@ class Agent:
 
             reply = self.model.complete(self.messages, self.tools)
             _accumulate(usage, reply.usage)
+            # The provider's own word for why the turn ended, last one wins. `no_tool_call` covers
+            # three different things that want three different fixes: prose where a call belonged
+            # (`stop`), a reasoning trace that ate the whole output budget (`length`), and a
+            # provider that refused the constraint (`tool_use_failed`). One bucket, three causes.
+            usage["finish_reason"] = reply.finish_reason
 
             if not reply.tool_calls:
                 self.messages.append(_assistant_message(reply, None))

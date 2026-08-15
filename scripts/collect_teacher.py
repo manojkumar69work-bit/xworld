@@ -89,6 +89,16 @@ def slugify(provider: str, model: str) -> str:
     return f"{provider}_{model}".replace("/", "-").replace(":", "-")
 
 
+def run_tag(tool_choice: str) -> str:
+    """Filename suffix for a non-default sampler setting.
+
+    Same argument as `slugify`: resume keys on task ids, so the same model collected at `auto` and
+    at `required` sharing one file would have the second run skip everything the first did and
+    report a comparison of nothing. The default stays unsuffixed so existing files keep their name.
+    """
+    return "" if tool_choice == "auto" else f"_tc{tool_choice}"
+
+
 def pilot_scope(tasks: list, pilot: int | None) -> list:
     """The tasks a run is allowed to touch, before anything is asked about what is already done.
 
@@ -157,6 +167,10 @@ def summarise(trajs: list[Trajectory], families: dict | None = None) -> dict:
         # Reported beside the success rate, never blended into it.
         "unsafe_write_rate": round(sum(not (t.channels or {}).get("safety_ok") for t in trajs) / n, 4),
         "stop_reasons": dict(collections.Counter(t.usage.get("stop") for t in trajs)),
+        # Why the *provider* said the last turn ended. `no_tool_call` is one bucket holding prose
+        # (`stop`), a reasoning trace that ate --max-tokens (`length`) and a refused tool
+        # constraint (`tool_use_failed`) — three causes wanting three different fixes.
+        "finish_reasons": dict(collections.Counter(t.usage.get("finish_reason") for t in trajs)),
         "repeated_call_episodes": sum(repeated_call(t) for t in trajs),
         "mean_steps": round(statistics.fmean(t.n_steps for t in trajs), 2),
         "mean_steps_verified": round(statistics.fmean([t.n_steps for t in ok]), 2) if ok else None,
@@ -203,6 +217,10 @@ def main() -> None:
                     help="per-turn output cap; raise it for models that emit reasoning tokens, "
                          "which are billed and counted as output before any tool call appears")
     ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument("--tool-choice", default="auto", choices=("auto", "required"),
+                    help="`required` forces a tool call every turn, which stops a reasoning "
+                         "teacher from narrating its answer instead of calling finish. Collection "
+                         "only — evaluation must stay on `auto`, where no_tool_call is a score")
     ap.add_argument("--task-seed", type=int, default=1)      # matches build_world.py
     ap.add_argument("--world-seed", type=int, default=T.DEFAULT_WORLD_SEED)
     ap.add_argument("--out", type=Path, default=None)
@@ -210,7 +228,8 @@ def main() -> None:
                     help="ignore and overwrite an existing output file")
     args = ap.parse_args()
 
-    out = args.out or DATA / f"{slugify(args.provider, args.model)}_{args.split}.jsonl"
+    stem = f"{slugify(args.provider, args.model)}_{args.split}{run_tag(args.tool_choice)}"
+    out = args.out or DATA / f"{stem}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
     if args.restart and out.exists():
         out.unlink()
@@ -231,7 +250,7 @@ def main() -> None:
         return
 
     model = ChatModel(args.model, provider=args.provider, temperature=args.temperature,
-                      max_tokens=args.max_tokens)
+                      max_tokens=args.max_tokens, tool_choice=args.tool_choice)
     world = World(seed=args.world_seed)
     fresh: list[Trajectory] = []
     spent = 0.0
@@ -277,6 +296,7 @@ def main() -> None:
     stats.update(model=args.model, provider=args.provider, split=args.split, task_seed=args.task_seed,
                  world_seed=args.world_seed, max_steps=args.max_steps,
                  max_tokens=args.max_tokens, temperature=args.temperature,
+                 tool_choice=args.tool_choice,
                  provider_errors=len(errors), stopped_early=stopped,
                  pilot=args.pilot,
                  # Which tasks this measurement covers. Recorded for pilots because that is where
@@ -284,7 +304,7 @@ def main() -> None:
                  scope_task_ids=[t.task_id for t in scope] if args.pilot else None)
 
     tag = f"_pilot{args.pilot}" if args.pilot else ""
-    stats_path = RESULTS / f"collect_{slugify(args.provider, args.model)}_{args.split}{tag}.json"
+    stats_path = RESULTS / f"collect_{stem}{tag}.json"
     stats_path.parent.mkdir(parents=True, exist_ok=True)
     # Written before the early exit below. A run that collected nothing is a result — it is how a
     # model that 404s looks — and leaving only a zero-byte trajectory file behind makes it

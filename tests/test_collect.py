@@ -37,6 +37,7 @@ from scripts.collect_teacher import (
     collect_one,
     pilot_scope,
     repeated_call,
+    run_tag,
     slugify,
     summarise,
 )
@@ -179,6 +180,38 @@ def test_a_pilot_measures_the_same_tasks_on_every_candidate(tmp_path):
     done = already_done(out)
     todo = [t.task_id for t in pilot_scope(full, 10) if t.task_id not in done]
     assert todo == [t.task_id for t in full[4:10]]
+
+
+def test_each_tool_choice_gets_its_own_output_file():
+    """The same argument as the bake-off, one level down: a model collected at `auto` and at
+    `required` is two measurements, and resume would let the second silently inherit the first."""
+    assert run_tag("auto") == "", "the default must not rename the files already on disk"
+    assert run_tag("required") == "_tcrequired"
+    assert "/" not in run_tag("required") and "." not in run_tag("required")
+
+
+def test_the_sampler_is_told_what_the_caller_asked_for(monkeypatch):
+    """`tool_choice` used to be hardcoded to `auto` in the request body, so a caller could not turn
+    it on and a reader could not tell whether it had been. Both matter: forcing a tool call is how
+    a reasoning teacher is stopped from narrating its answer, and a trajectory collected that way
+    is not the same measurement as a free one."""
+    sent = []
+
+    def _capture(req, timeout=None):
+        sent.append(json.loads(req.data))
+        raise urllib.error.HTTPError("url", 500, "nope", {}, io.BytesIO(b"{}"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", _capture)
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+
+    for choice in ("auto", "required"):
+        model = ChatModel("m", api_key="k", provider="nvidia", tool_choice=choice, max_retries=1)
+        with pytest.raises(RuntimeError):
+            model.complete([{"role": "user", "content": "hi"}], [])
+        assert sent[-1]["tool_choice"] == choice
+
+    assert ChatModel("m", api_key="k").tool_choice == "auto", \
+        "evaluation reads this default; no_tool_call is a category the student is scored on"
 
 
 def test_a_half_written_line_is_loud_not_silent(tmp_path):

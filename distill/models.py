@@ -168,7 +168,7 @@ class ChatModel:
 
     def __init__(self, model: str, api_key: str | None = None, *, provider: str = "openrouter",
                  temperature: float = 0.0, max_tokens: int = 1024, timeout: int = 180,
-                 max_retries: int = 5, extra_body: dict | None = None):
+                 max_retries: int = 5, tool_choice: str = "auto", extra_body: dict | None = None):
         if provider not in PROVIDERS:
             raise ValueError(f"unknown provider {provider!r}; have {sorted(PROVIDERS)}")
         self.provider = PROVIDERS[provider]
@@ -181,11 +181,17 @@ class ChatModel:
         self.max_tokens = max_tokens
         self.timeout = timeout
         self.max_retries = max_retries
+        # "auto" everywhere except a collection run that explicitly asks for "required". A sampler
+        # setting, not a message: it adds nothing to the conversation and tells the model nothing
+        # about the task. See decision 1 in `agent.py` for where that line is drawn, and never set
+        # it for evaluation — `no_tool_call` is a headline failure category the student is measured
+        # on — nor for RL rollouts unless the same constraint is applied to the logprobs.
+        self.tool_choice = tool_choice
         self.extra_body = extra_body or {}
 
     def complete(self, messages, tools) -> Reply:
         body = {"model": self.model, "messages": messages, "tools": tools,
-                "tool_choice": "auto", "temperature": self.temperature,
+                "tool_choice": self.tool_choice, "temperature": self.temperature,
                 "max_tokens": self.max_tokens, **self.extra_body}
         data = self._post(body)
         choice = data["choices"][0]

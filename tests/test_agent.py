@@ -96,6 +96,59 @@ def test_prose_instead_of_a_tool_call_ends_the_episode_unrescued():
     world.close()
 
 
+class _Truncated:
+    """Reasoning tokens ate the whole output budget before a tool call appeared.
+
+    Seen live on a NIM model under a forced tool choice: 2048 tokens of whitespace and
+    `finish_reason="length"`. Indistinguishable from prose by stop reason alone, and the fix is
+    the opposite one — raise --max-tokens, do not change the prompt.
+    """
+    name = "truncated"
+
+    def complete(self, messages, tools):
+        return Reply(text="   ", finish_reason="length")
+
+
+def test_the_providers_own_reason_for_stopping_is_recorded():
+    """Both of these are `no_tool_call`, and they want opposite fixes: prose is a formatting
+    failure of the model, truncation is a budget the harness set too low. Recording only the stop
+    reason merges them into one number that cannot be acted on."""
+    task, _ = _exemplar("a_policy_refusal")
+    for model, reason in ((_Prose(), "stop"), (_Truncated(), "length")):
+        world = _world(task)
+        traj = Agent(model).run(task, world)
+        assert traj.usage["stop"] == "no_tool_call"
+        assert traj.usage["finish_reason"] == reason
+        world.close()
+
+
+class _Constrained(ScriptedModel):
+    """A scripted model that says it was sampled with a forced tool choice."""
+    tool_choice = "required"
+
+
+def test_a_decoding_constraint_is_not_a_nudge():
+    """Where decision 1's line actually falls.
+
+    `tool_choice` is a request parameter beside `temperature`: it adds no message to the
+    conversation and tells the model nothing about the task, so the two histories have to come out
+    byte-identical. Anything that made them differ would be the harness talking to the model, and
+    that is the intervention decision 1 forbids — the constraint would then be part of what the
+    trajectory teaches rather than part of how it was sampled.
+    """
+    task, gold = _exemplar("a_policy_refusal")
+    calls = [s["call"] for s in gold.steps]
+
+    free_world, forced_world = _world(task), _world(task)
+    free = Agent(ScriptedModel(calls), max_steps=len(calls) + 2).run(task, free_world)
+    forced = Agent(_Constrained(calls), max_steps=len(calls) + 2).run(task, forced_world)
+
+    assert json.dumps(free.messages) == json.dumps(forced.messages)
+    assert free.usage["tool_choice"] is None and forced.usage["tool_choice"] == "required"
+    free_world.close()
+    forced_world.close()
+
+
 class _Parallel:
     """Emits two calls in one turn.
 
