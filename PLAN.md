@@ -174,3 +174,44 @@ in `results/`.
 
 ---
 
+## 4. Decisions to make (with defaults)
+
+| Decision | Default | Where it lands |
+|---|---|---|
+| Teacher | gpt-4o-mini if unsafe-write rate stays <15% on pilot 50; else nemotron with `tool_choice=required` | Phase A |
+| `tool_choice` for collection | `required` (already supported and preflighted); **evaluation and RL stay `auto`** | Phase A/E |
+| Recovery trajectories in SFT mix | Keep, cap 15–20%, report ratio | Phase A |
+| Second collection pass | Only for families below ~50% teacher yield, T>0, keep successes | Phase A |
+| Context overflow | Keep assistant turns, stub oldest tool results, else `context_overflow` failure | Phase B |
+| Decoding settings | One setting across base/SFT/RLVR/round2, recorded in `results/` | Phase D+ |
+| Escalation targets | Authored from SFT failures, labelled `authored` | Phase F |
+
+---
+
+## 5. Risks (ranked by bite, per spec Part 14 — the top ones to guard daily)
+
+1. **Lenient verifier** — already adversarially tested (1,100-task oracle check in
+   `build_world.py` + `test_verify.py`); re-run the corruption catalogue whenever `verify.py`
+   changes.
+2. **Teacher that never calls `finish`** — already observed (groq/oss 0/10). The
+   `tool_choice=required` preflight exists; use it in collection, never in eval.
+3. **Training on tool results / masking EOS** — guarded by `prompt.py` invariants once `build()`
+   lands; test before spending GPU time.
+4. **Zero-variance GRPO stall** — instrument dropped-group fraction from step one (Phase E).
+5. **Tuning against the frozen test set** — look at it twice max; per-family eval only.
+6. **Losing rented-box results** — stream checkpoints and metrics out continuously.
+7. **Timeline on the environment** — the environment is done; do not keep polishing it.
+
+## 6. Budget
+
+Spec target ~$40–75 total: ~$10–20 teacher collection, $20–35 rented GPU (final SFT + GRPO day),
+$10–20 serving session. Local iteration on the M4 is free. Re-measure per-task cost on pilot 50
+before the big collection run.
+
+## 7. Next three actions
+
+1. Run `make pilot` (pilot 50) on the two viable teachers with `--tool-choice required`; pick the
+   teacher; record per-task cost.
+2. Implement `scripts/tokenizer_bench.py` + a minimal zero-shot eval loop (Part 3 stubs).
+3. Implement `distill/prompt.py::build()` + `stop_sequences()` with mask invariants (unblocks all
+   training).
