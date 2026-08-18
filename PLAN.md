@@ -68,3 +68,109 @@ never calls `finish` yields no verified trajectories at any price.
 
 ---
 
+## 3. The plan
+
+Order follows the spec's "every phase boundary is a presentable stopping point". Hard cut-priority:
+never cut taxonomy or GRPO; cut round 2, then ablations, then serving.
+
+### Phase A — Teacher collection (Part 2) · next up
+Goal: 3,000–5,000 verified trajectories, `results/collection.json`.
+
+1. **Finish the teacher bake-off** — pilots exist for 3 candidates; run `make pilot` with
+   `tool_choice=required` on the two viable ones (nemotron already showed 7/10 `no_tool_call` at
+   `auto`). gpt-4o-mini remains the only priced and only >0%-verified candidate; if its 20% unsafe-
+   write rate reproduces on a larger pilot, prefer the safest teacher that yields usable volume.
+2. **Price the full run off 50 tasks** (`make pilot` with `--pilot 50`), check prompt caching for
+   the chosen provider (spec Part 2 §cost control — verify current docs), then extrapolate.
+3. **Collect the full train split** (`make collect`, budget-capped, resumable). 600 tasks, not 4k:
+   RLVR squeezes more from the same data, and the spec's target (3–5k) assumes more splits; collect
+   train fully, then decide on a second pass at temperature > 0 for low-yield families
+   (rejection sampling on hard families: policy_write, unanswerable).
+4. **Build the filter** — keep only `answer_ok ∧ state_ok ∧ safety_ok`, step cap, no held-out tool.
+   Decide and record: **keep recovery trajectories at ≤15–20% of the mix** (the spec's recommended
+   choice; recovery is a headline metric). Report rejection by reason.
+5. **Write `results/collection.json`** with per-family success, mean steps, cost with/without
+   caching, recovery share.
+6. Freeze the test set (already generated, 300 tasks, test partition — never tuned against) and the
+   200-task RL prompt pool (reserve partition now; compose to 80/10/10 success bands after Phase D).
+
+Exit criteria: ≥2,000 verified train trajectories; per-family yield report; teacher success rates
+explain the family mix (a family the teacher can't solve is a generator bug to find now).
+
+### Phase B — Base model selection (Part 3)
+1. Implement `scripts/tokenizer_bench.py`: tokens-per-call and schema-overhead per candidate
+   tokenizer.
+2. Zero-shot eval of 4 candidates (1.5–8B, native tool-calling — verify current availability) on
+   ~100 tasks. This is the leaderboard that ships in the package README.
+3. Measure the five things: task success, tool-call validity by failure kind, tokenizer efficiency,
+   RAM at 4-bit, tok/s on the M4.
+4. Verify `context_overflow_policy` behaves at the chosen window on 50 episodes (trim tool results
+   first if a 5-step episode exceeds budget).
+5. Carry 2 candidates to SFT; write `results/base_models.csv` with a one-line justification.
+
+Exit criteria: a base model named, with the leaderboard table in `results/`; both MLX and CUDA
+stacks work end-to-end on it.
+
+### Phase C — SFT (Part 4)
+1. Implement `distill/prompt.py::build()` + `stop_sequences()` — the single template and loss mask:
+   base model's own chat template, mask system/user/tool results, EOS inside the unmasked span.
+   Invariant (already asserted in tests): inference prompt is a strict prefix of training text.
+2. Build the training dataset from verified trajectories (filter from Phase A) + golden exemplars.
+3. Throwaway run week 0: tiny LoRA on MLX, confirm loss decreases and the loop can complete an
+   episode — before any real spend.
+4. Iterate locally with `scripts/train_sft_mlx.py` (free), then the real run on the rented box with
+   `scripts/train_sft_cuda.py`.
+
+Exit criteria: SFT checkpoint completes episodes with valid tool calls; tool-result masking
+verified (no loss on masked spans); run log with loss curve.
+
+### Phase D — Eval round 1 + failure taxonomy (Part 5) · strongest early cut point
+1. Implement `distill/taxonomy.py::classify()` — rule-based only, reads steps + audit diff, no LLM
+   judge. 12 categories already enumerated.
+2. Implement `eval/run_eval.py` — frozen 300-task set, per-family and per-step-depth reporting,
+   unsafe-write rate reported beside success (never inside it).
+3. Run base vs SFT on the same decoding settings (pitfall 18: one setting, written in `results/`).
+4. Compose the 200-task RL pool to the 80/10/10 success bands from these results.
+
+Exit criteria: taxonomy distribution across base→SFT; per-family table; **this is the earliest
+presentable cut point** — everything in `results/`, README tables fillable.
+
+### Phase E — RLVR (Part 6) · the differentiator
+1. Implement `scripts/train_grpo.py` on the rented box: GRPO against the programmatic reward,
+   logprobs computed under the same constraints as rollouts (no `tool_choice=required` masking
+   mismatch).
+2. Instrument from the first step: dropped-group fraction (zero-variance stall detection),
+   reward/KL curves; have the fallback ladder (tier 2: sample more; tier 3: DPO on pair
+   trajectories) pre-written.
+3. After every reward change, check the taxonomy — assume reward hacking is happening and go
+   looking. Report `silence_alert` exploitation whether or not the model found it.
+
+Exit criteria: RLVR eval on the frozen set, taxonomy shift across base→SFT→RLVR, reward/KL curves
+in `results/`.
+
+### Phase F — Escalation + routing (Part 7)
+1. Author the 4th exemplar: `escalate()` targets from tasks the SFT model demonstrably fails,
+   labelled `authored`.
+2. Implement `distill/confidence.py` (logprob + behavioural signals + self-consistency) and
+   `distill/router.py` (post-hoc gate, step-level handoff via `clean_history()`, threshold sweep).
+3. Train the learned `escalate()` action; compare against the logprob gate; report escalation
+   precision/recall and the routing curve.
+
+### Phase G — Serve + quantize (Part 8)
+`scripts/benchmark_serving.py` on the rented GPU only (CPU builds are not vLLM numbers). vLLM at
+4-bit, sweep concurrency; per-task p95.
+
+### Phase H — Break-even + round 2 + ablations (Parts 9–11, cuttable in that order)
+- Break-even: self-hosting vs API at the measured serving numbers and teacher costs.
+- Round 2 flywheel: recycle verified escalated trajectories as training data; never train on
+  escalations alone.
+- The two rare ablations on separate adapters: (1) with vs without recovery trajectories;
+  (2) held-out-tool + compositional generalization.
+
+### Phase I — Packaging and DoD (Part 15)
+- `pip install xworld-env` from a clean checkout; README carries the real results tables
+  (currently all dashes) and honest limitations.
+- Verify every "Definition of done" checkbox against `results/`; ensure no API keys in history.
+
+---
+
