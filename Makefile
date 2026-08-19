@@ -1,4 +1,5 @@
-.PHONY: install test world exemplars pilot collect sft rl eval route bench clean
+.PHONY: install test world exemplars pilot collect tokenizer leaderboard sft rl eval route \
+        bench clean
 
 install:
 	pip install -e ".[distill,dev]"
@@ -28,9 +29,13 @@ pilot:
 collect:
 	python -m scripts.collect_teacher --provider $(PROVIDER) --model $(TEACHER) --split $(SPLIT)
 
-# Part 3  — zero-shot leaderboard across candidate base models
-leaderboard:
+# Part 3  — zero-shot leaderboard across candidate base models.
+# `tokenizer` is the half that runs today: local, free, tokenizer files only, no weights and no
+# API. `leaderboard` adds the zero-shot half and needs eval/run_eval.py, still a stub.
+tokenizer:
 	python -m scripts.tokenizer_bench
+
+leaderboard: tokenizer
 	python -m eval.run_eval --models candidates --zero-shot
 
 # Part 4  — SFT (MLX locally, CUDA on the rented box)
