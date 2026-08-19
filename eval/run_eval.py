@@ -61,6 +61,28 @@ ROSTERS = {
     ],
 }
 
+def call_kind(result: dict) -> str:
+    """One label per executed call."""
+    if result.get("ok"):
+        return "ok"
+    err = result.get("error") or {}
+    code, message = err.get("code", "unknown"), err.get("message", "")
+    if code != "malformed_call":
+        return code
+    # The spec's four-way breakdown lives inside this one code; `validate_args` distinguishes the
+    # rules only in prose, so these prefixes are matched against the exact strings it raises.
+    if "could not parse arguments" in message:
+        return "malformed_json"
+    if "missing required argument" in message:
+        return "missing_argument"
+    if "unknown argument" in message:
+        return "unknown_argument"
+    if "must be one of" in message:
+        return "bad_enum"
+    if "must be" in message:
+        return "wrong_type"
+    return "malformed_other"
+
 
 def main() -> None:
     """The CLI. Lands with the run loop; the classification above is testable without it."""
