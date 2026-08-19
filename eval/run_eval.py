@@ -33,8 +33,19 @@ no cost at all, so a run against them records `priced: false` rather than a conf
 from __future__ import annotations
 
 import collections
+import json
+import statistics
 
-from distill.trajectory import Trajectory
+from distill.models import ChatModel, FatalProviderError
+from distill.trajectory import Trajectory, read_jsonl
+from scripts.collect_teacher import (
+    DATA,
+    already_done,
+    collect_one,
+    slugify,
+    summarise,
+)
+from xworld_env.world import World
 
 # `make eval` asks for `test_frozen`, which is the 300-task `test` split under the name that says
 # what it is for. Kept as an alias rather than renamed: the label carries the discipline.
@@ -145,6 +156,72 @@ def by_step_depth(trajs: list[Trajectory], depths: dict) -> dict:
         b[1] += t.verified()
     return {str(d): {"n": n, "verified": v, "rate": round(v / n, 4)}
             for d, (n, v) in sorted(buckets.items())}
+
+
+def run_model(provider: str, model: str, tasks: list, scope: list, args) -> dict:
+    """One model over the scope. Resumable, budget-capped, and it never dies on one bad episode."""
+    stem = f"eval_{slugify(provider, model)}_{args.split}"
+    out = DATA / f"{stem}.jsonl"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if args.restart and out.exists():
+        out.unlink()
+
+    done = already_done(out)
+    todo = [t for t in scope if t.task_id not in done]
+    print(f"\n{provider}:{model}")
+    print(f"  {len(scope)} tasks in scope, {len(scope) - len(todo)} already run, "
+          f"{len(todo)} to go")
+
+    client = ChatModel(model, provider=provider, temperature=args.temperature,
+                       max_tokens=args.max_tokens, tool_choice="auto")
+    world = World(seed=args.world_seed)
+    fresh: list[Trajectory] = []
+    spent, stopped, errors = 0.0, None, []
+
+    with out.open("a") as sink:
+        for i, task in enumerate(todo, 1):
+            if args.budget_usd is not None:
+                nxt = (statistics.fmean([t.usage.get("cost_usd", 0.0) for t in fresh])
+                       if fresh else 0.0)
+                if spent + nxt > args.budget_usd:
+                    stopped = f"budget: ${spent:.4f} spent, next episode ~${nxt:.4f}"
+                    break
+            try:
+                traj = collect_one(task, client, world, max_steps=args.max_steps)
+            except FatalProviderError as e:
+                # No credit, bad key, model not served: as true at task 100 as at task 1.
+                stopped = f"provider refused the run — {str(e)[:200]}"
+                print(f"  [{i}/{len(todo)}] {task.task_id}  FATAL {e}", flush=True)
+                break
+            except Exception as e:  # noqa: BLE001 — one dead episode must not end the leaderboard
+                errors.append((task.task_id, f"{type(e).__name__}: {e}"))
+                print(f"  [{i}/{len(todo)}] {task.task_id}  ERROR {type(e).__name__}: "
+                      f"{str(e)[:140]}", flush=True)
+                continue
+
+            sink.write(json.dumps(traj.to_dict()) + "\n")
+            sink.flush()
+            fresh.append(traj)
+            spent += traj.usage.get("cost_usd", 0.0)
+            mark = "ok  " if traj.verified() else "FAIL"
+            print(f"  [{i}/{len(todo)}] {mark} {task.task_id:<28} {traj.n_steps:>2} steps  "
+                  f"{traj.usage.get('stop', '?'):<16} ${spent:.4f}", flush=True)
+
+    world.close()
+
+    # Resumed episodes count: the scope is the exam, and a model that sat half of it yesterday has
+    # still sat all of it. Read back through Trajectory.from_dict, which rejects a stale record
+    # shape rather than mixing schemas into one table.
+    scoped = {t.task_id for t in scope}
+    trajs = [t for t in read_jsonl(out) if t.task_id in scoped] if out.exists() else fresh
+
+    row = summarise(trajs, {t.task_id: t.family for t in tasks})
+    row.update(provider=provider, model=model, name=f"{provider}:{model}",
+               validity=validity(trajs),
+               by_step_depth=by_step_depth(trajs, {t.task_id: t.expected_steps for t in tasks}),
+               provider_errors=len(errors), stopped_early=stopped,
+               errors=errors[:10])
+    return row
 
 
 def main() -> None:
