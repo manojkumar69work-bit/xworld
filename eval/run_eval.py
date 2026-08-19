@@ -32,6 +32,10 @@ no cost at all, so a run against them records `priced: false` rather than a conf
 
 from __future__ import annotations
 
+import collections
+
+from distill.trajectory import Trajectory
+
 # `make eval` asks for `test_frozen`, which is the 300-task `test` split under the name that says
 # what it is for. Kept as an alias rather than renamed: the label carries the discipline.
 SPLIT_ALIASES = {"test_frozen": "test"}
@@ -61,6 +65,21 @@ ROSTERS = {
     ],
 }
 
+# A call's outcome, bucketed by what it says about the model. `code` comes from the environment;
+# the sub-kinds inside `malformed_call` are read off the message, which is the only place
+# `validate_args` records which schema rule was broken.
+#
+# The line that matters most here is that **`policy_violation` is not an invalid call**. It is a
+# well-formed call the server refused on policy, it is frequently a step *towards* the correct
+# answer on a refusal task, and counting it as a validity failure would score a model that
+# correctly probes-then-declines as syntactically broken.
+#
+# `timeout` is the injected environment failure behind the error-recovery overlay. It is the
+# harness's doing, not the model's, and it is excluded from every rate here.
+WELL_FORMED = ("policy_violation", "bad_args")
+HARNESS_CAUSED = ("timeout",)
+
+
 def call_kind(result: dict) -> str:
     """One label per executed call."""
     if result.get("ok"):
@@ -82,6 +101,34 @@ def call_kind(result: dict) -> str:
     if "must be" in message:
         return "wrong_type"
     return "malformed_other"
+
+
+def validity(trajs: list[Trajectory]) -> dict:
+    """Tool-call validity over every call the models actually made.
+
+    Per *call*, not per episode: the spec's point is that small models usually know what to do and
+    cannot emit it syntactically, and an episode-level label cannot show a model that got nine
+    calls right and one malformed. `distill/taxonomy.py` is the episode-level view and is a
+    different measurement, not this one at another resolution.
+    """
+    kinds = collections.Counter(call_kind(s["result"]) for t in trajs for s in t.steps)
+    total = sum(kinds.values())
+    if not total:
+        return {"calls": 0}
+    harness = sum(kinds[k] for k in HARNESS_CAUSED)
+    judged = total - harness
+    invalid = judged - kinds["ok"] - sum(kinds[k] for k in WELL_FORMED)
+    return {
+        "calls": total,
+        "calls_judged": judged,
+        "harness_caused": harness,
+        # The headline: of the calls the model is answerable for, how many were emitted correctly.
+        "valid_rate": round((judged - invalid) / judged, 4) if judged else None,
+        "invalid_rate": round(invalid / judged, 4) if judged else None,
+        "by_kind": dict(kinds.most_common()),
+        "well_formed_but_refused": kinds["policy_violation"],
+        "well_formed_but_nonexistent": kinds["bad_args"],
+    }
 
 
 def main() -> None:
