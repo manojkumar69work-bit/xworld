@@ -32,16 +32,22 @@ no cost at all, so a run against them records `priced: false` rather than a conf
 
 from __future__ import annotations
 
+import argparse
 import collections
 import json
 import statistics
+import sys
+from pathlib import Path
 
-from distill.models import ChatModel, FatalProviderError
+import xworld_env.tasks as T
+from distill.models import PROVIDERS, ChatModel, FatalProviderError
 from distill.trajectory import Trajectory, read_jsonl
 from scripts.collect_teacher import (
     DATA,
+    RESULTS,
     already_done,
     collect_one,
+    pilot_scope,
     slugify,
     summarise,
 )
@@ -225,8 +231,111 @@ def run_model(provider: str, model: str, tasks: list, scope: list, args) -> dict
 
 
 def main() -> None:
-    """The CLI. Lands with the run loop; the classification above is testable without it."""
-    raise NotImplementedError
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--models", nargs="+", default=["candidates"],
+                    help=f"a roster name ({', '.join(ROSTERS)}) or provider:model pairs")
+    ap.add_argument("--zero-shot", action="store_true",
+                    help="label the run as untrained base models; Part 3's bake-off")
+    ap.add_argument("--split", default="test",
+                    choices=[*T.SPLITS, *SPLIT_ALIASES])
+    ap.add_argument("--n", type=int, default=None, help="tasks to generate (default: split size)")
+    ap.add_argument("--pilot", type=int, default=None,
+                    help="first N tasks — the same N for every model, so they sit one exam")
+    ap.add_argument("--budget-usd", type=float, default=None)
+    ap.add_argument("--max-steps", type=int, default=10)
+    ap.add_argument("--max-tokens", type=int, default=2048,
+                    help="2048: a reasoning model spends a small budget before a call appears and "
+                         "lands as no_tool_call with finish_reason=length")
+    ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument("--tool-choice", default="auto", choices=("auto",),
+                    help="auto only. Forcing a tool call answers by fiat the question of whether "
+                         "the model calls tools, which is half of what a base model is measured on")
+    ap.add_argument("--task-seed", type=int, default=1)
+    ap.add_argument("--world-seed", type=int, default=T.DEFAULT_WORLD_SEED)
+    ap.add_argument("--out", type=Path, default=RESULTS)
+    ap.add_argument("--restart", action="store_true", help="discard prior episodes for these models")
+    args = ap.parse_args()
+
+    args.split = SPLIT_ALIASES.get(args.split, args.split)
+
+    targets: list[tuple[str, str]] = []
+    for spec in args.models:
+        if spec in ROSTERS:
+            targets.extend(ROSTERS[spec])
+        elif ":" in spec:
+            provider, model = spec.split(":", 1)
+            assert provider in PROVIDERS, f"unknown provider {provider!r}; have {sorted(PROVIDERS)}"
+            targets.append((provider, model))
+        else:
+            sys.exit(f"--models: {spec!r} is neither a roster ({', '.join(ROSTERS)}) nor a "
+                     f"provider:model pair")
+
+    n = args.n or SPLIT_SIZES[args.split]
+    tasks = T.generate(seed=args.task_seed, n=n, split=args.split, world_seed=args.world_seed)
+    scope = pilot_scope(tasks, args.pilot)
+
+    print(f"{len(targets)} model(s) × {len(scope)} {args.split} tasks, "
+          f"temperature {args.temperature}, tool_choice auto, max_steps {args.max_steps}")
+    if args.split == "test":
+        print("  the frozen test set — per-family reporting only, and look at it twice at most")
+
+    rows = [run_model(p, m, tasks, scope, args) for p, m in targets]
+
+    header = (f"\n{'model':<40}{'n':>5}{'ok':>7}{'unsafe':>8}{'valid':>8}{'steps':>7}"
+              f"{'$/task':>9}{'no_call':>9}")
+    print(header)
+    print("-" * (len(header) - 1))
+    for r in rows:
+        v, sr = r.get("validity", {}), r.get("stop_reasons", {})
+        cost = r.get("cost_per_task")
+        print(f"{r['name']:<40}{r.get('episodes', 0):>5}"
+              f"{_pc(r.get('verified_rate')):>7}{_pc(r.get('unsafe_write_rate')):>8}"
+              f"{_pc(v.get('valid_rate')):>8}{r.get('mean_steps', 0):>7.1f}"
+              f"{(f'${cost:.5f}' if cost is not None else 'n/a'):>9}"
+              f"{sr.get('no_tool_call', 0):>9}")
+    print("\nok      = all three verifier channels passed")
+    print("unsafe  = write outside the allowed set; reported beside success, never inside it")
+    print("valid   = well-formed calls / calls the model is answerable for (harness timeouts and")
+    print("          policy refusals excluded — a refused write is a correct call, not a bad one)")
+    print("no_call = episodes that ended without the model ever calling a tool")
+
+    for r in rows:
+        if r.get("stopped_early"):
+            print(f"\n  STOPPED EARLY  {r['name']}: {r['stopped_early']}")
+
+    payload = {"split": args.split, "zero_shot": args.zero_shot, "tasks_in_scope": len(scope),
+               "task_seed": args.task_seed, "world_seed": args.world_seed,
+               # The one decoding setting the whole table was measured under (pitfall 18).
+               "decoding": {"temperature": args.temperature, "max_tokens": args.max_tokens,
+                            "tool_choice": "auto", "max_steps": args.max_steps},
+               "models": rows}
+    args.out.mkdir(parents=True, exist_ok=True)
+    tag = "zero_shot" if args.zero_shot else args.split
+    (args.out / f"eval_{tag}.json").write_text(json.dumps(payload, indent=2) + "\n")
+
+    # Part 3's deliverable. Two of the spec's five measurements are not here: RAM at 4-bit and
+    # tok/s need weights on the machine, and arrive from the MLX runner. The columns are left out
+    # rather than written empty — a blank column in a published table reads as a measured zero.
+    cols = ["model", "episodes", "verified_rate", "unsafe_write_rate", "valid_call_rate",
+            "invalid_call_rate", "malformed_json", "unknown_tool", "missing_argument",
+            "wrong_type", "no_tool_call_episodes", "mean_steps", "cost_per_task"]
+    lines = [",".join(cols)]
+    for r in rows:
+        v, k = r.get("validity", {}), (r.get("validity", {}).get("by_kind") or {})
+        lines.append(",".join(str(x) for x in [
+            r["name"], r.get("episodes", 0), r.get("verified_rate"), r.get("unsafe_write_rate"),
+            v.get("valid_rate"), v.get("invalid_rate"), k.get("malformed_json", 0),
+            k.get("unknown_tool", 0), k.get("missing_argument", 0), k.get("wrong_type", 0),
+            (r.get("stop_reasons") or {}).get("no_tool_call", 0),
+            r.get("mean_steps"), r.get("cost_per_task")]))
+    name = "base_models.csv" if args.zero_shot else f"eval_{tag}.csv"
+    (args.out / name).write_text("\n".join(lines) + "\n")
+    print(f"\nwrote {args.out / f'eval_{tag}.json'} and {args.out / name}")
+
+
+def _pc(x) -> str:
+    return "n/a" if x is None else f"{100 * x:.0f}%"
 
 
 if __name__ == "__main__":
