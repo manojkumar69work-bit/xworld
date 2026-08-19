@@ -131,6 +131,22 @@ def validity(trajs: list[Trajectory]) -> dict:
     }
 
 
+def by_step_depth(trajs: list[Trajectory], depths: dict) -> dict:
+    """Verified rate against how many steps the canonical solution needs.
+
+    The shape of this curve is the finding, not the average: a model that solves every 2-step task
+    and nothing at 5 steps has a composition problem, which is a different fix from a model that is
+    uniformly mediocre.
+    """
+    buckets: dict = collections.defaultdict(lambda: [0, 0])
+    for t in trajs:
+        b = buckets[depths.get(t.task_id, 0)]
+        b[0] += 1
+        b[1] += t.verified()
+    return {str(d): {"n": n, "verified": v, "rate": round(v / n, 4)}
+            for d, (n, v) in sorted(buckets.items())}
+
+
 def main() -> None:
     """The CLI. Lands with the run loop; the classification above is testable without it."""
     raise NotImplementedError
