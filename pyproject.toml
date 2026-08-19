@@ -27,6 +27,10 @@ distill = [
   "anthropic>=0.40",
   "datasets",
   "pandas",
+  # Part 3's tokenizer bench needs real tokenizers, not an estimate. AutoTokenizer alone pulls no
+  # torch, so this stays installable on the M4 without a training stack.
+  "transformers>=4.44",
+  "jinja2",              # apply_chat_template renders the model's own Jinja template
 ]
 dev = ["pytest", "ruff"]
 
