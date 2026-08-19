@@ -1,0 +1,5 @@
+model,vocab_size,tokenizer_class,schema_overhead_chat_template,schema_overhead_raw_json,tokens_per_call_mean,tokens_per_tool_result_mean,episode_tokens_p50,episode_tokens_p95,episode_tokens_max,episodes_over_4096,episodes_over_8192,episodes_over_16384,chars_per_token,estimate_error_pct_vs_messages,estimate_error_pct_vs_full_context,eos_matches_prompt_py
+Qwen/Qwen3-4B-Instruct-2507,151669,Qwen2Tokenizer,2188,2127,27,189,3088,4696,4983,19,0,0,3.454,7.5,-64.9,True
+Qwen/Qwen2.5-1.5B-Instruct,151665,Qwen2Tokenizer,2188,2127,27,189,3108,4726,5028,19,0,0,3.435,5.7,-65.1,True
+unsloth/Llama-3.2-3B-Instruct,128256,TokenizersBackend,2789,2047,25,171,3640,5071,5333,35,0,0,4.625,13.0,-69.9,False
+mistralai/Mistral-7B-Instruct-v0.3,32768,TokenizersBackend,2252,2265,30,209,3118,4918,5299,19,0,0,3.039,10.1,-65.3,False
