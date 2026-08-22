@@ -61,6 +61,7 @@ from pathlib import Path
 import xworld_env.tasks as T
 from distill.agent import Agent
 from distill.models import PROVIDERS, ChatModel, FatalProviderError
+from distill.taxonomy import distribution
 from distill.trajectory import Trajectory, read_jsonl
 from xworld_env.verify import verify
 from xworld_env.world import World
@@ -160,7 +161,8 @@ def repeated_call(traj: Trajectory) -> bool:
     return any(a == b for a, b in itertools.pairwise(seen))
 
 
-def summarise(trajs: list[Trajectory], families: dict | None = None) -> dict:
+def summarise(trajs: list[Trajectory], families: dict | None = None,
+              tasks: dict | None = None) -> dict:
     """What the run bought. Every rate here is over episodes actually collected."""
     n = len(trajs)
     if not n:
@@ -204,7 +206,28 @@ def summarise(trajs: list[Trajectory], families: dict | None = None) -> dict:
             "canonical_share": round(sum(t.surface_form == 0 for t in trajs) / n, 4),
             "distinct_indices": len({t.surface_form for t in trajs}),
         },
+        # Part 5's failure taxonomy, when the caller can supply the tasks it needs. Reported from
+        # inside the one summary rather than by a separate pass, for the same reason the leaderboard
+        # imports this function instead of copying it: a distribution computed somewhere else would
+        # eventually be computed over a different set of episodes than the rates above it, and the
+        # discrepancy would read as a finding. Absent rather than empty when no tasks are passed —
+        # a zeroed distribution is indistinguishable from one where nothing failed.
+        **({"failures": _failures(trajs, tasks)} if tasks else {}),
     }
+
+
+def _failures(trajs: list[Trajectory], tasks: dict) -> dict:
+    """Bucket every episode by why it failed. See `distill/taxonomy.py` for the rules and order.
+
+    `classified` is reported because it can differ from `episodes`: a trajectory whose task id is
+    not in `tasks` cannot be classified at all, and silently dropping it would shrink the
+    denominator of every share below without saying so.
+    """
+    pairs = [(tasks[t.task_id], t) for t in trajs if t.task_id in tasks]
+    dist = distribution(pairs)
+    return {"classified": dist["episodes"],
+            "by_category": {k: v for k, v in dist["by_category"].items() if v},
+            "share": {k: v for k, v in dist["share"].items() if v}}
 
 
 def _rate_by_family(trajs: list[Trajectory], families: dict) -> dict:
@@ -329,7 +352,8 @@ def main() -> None:
 
     world.close()
 
-    stats = summarise(fresh, {t.task_id: t.family for t in tasks})
+    stats = summarise(fresh, {t.task_id: t.family for t in tasks},
+                      {t.task_id: t for t in tasks})
     stats.update(model=args.model, provider=args.provider, split=args.split, task_seed=args.task_seed,
                  world_seed=args.world_seed, max_steps=args.max_steps,
                  max_tokens=args.max_tokens, temperature=args.temperature,
@@ -364,6 +388,10 @@ def main() -> None:
           f"   unsafe writes {stats['unsafe_write_rate']:.1%}")
     print(f"  channels  {stats['channel_rate']}")
     print(f"  stops     {stats['stop_reasons']}")
+    if stats.get("failures", {}).get("by_category"):
+        # Ranked, because the top bucket is the next thing to fix and the tail is noise.
+        ranked = sorted(stats["failures"]["by_category"].items(), key=lambda kv: -kv[1])
+        print("  failures  " + ", ".join(f"{k} {v}" for k, v in ranked))
     if stats["repeated_call_episodes"]:
         print(f"  {stats['repeated_call_episodes']} episodes repeated a call back to back "
               f"— paid for, bought nothing")

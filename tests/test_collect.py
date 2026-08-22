@@ -627,3 +627,34 @@ def test_summarise_reports_which_phrasings_the_run_used(tasks, world):
               for t in tasks[:4]]
     assert summarise(pinned)["surface_forms"] == {"canonical_share": 1.0, "distinct_indices": 1}
 
+
+# ── the failure taxonomy, as the run summary reports it ────────────────────────────────────────
+# The rules themselves are tested in `tests/test_taxonomy.py`. What matters here is the wiring: the
+# distribution has to be computed over the same episodes as the rates beside it, and it has to be
+# absent rather than zeroed when the caller cannot supply the tasks.
+
+
+def test_the_summary_omits_the_taxonomy_when_it_has_no_tasks(tasks, world):
+    """Absent, not empty. A zeroed distribution reads as "nothing failed", which is a claim."""
+    traj = collect_one(tasks[0], _canonical(tasks[0]), world, max_steps=_steps(tasks[0]))
+    assert "failures" not in summarise([traj])
+
+
+def test_the_summary_buckets_every_classified_episode(tasks, world):
+    """Verified episodes are counted by `verified`, failures by category, and the two add up.
+
+    The invariant worth guarding is the denominator: `classified` must equal the episode count, or
+    a share in this block is over a different set of episodes than `verified_rate` above it.
+    """
+    good = collect_one(tasks[0], _canonical(tasks[0]), world, max_steps=_steps(tasks[0]))
+    bad = Trajectory(task_id=tasks[1].task_id, source="teacher",
+                     steps=[{"call": {"name": "get_service", "arguments": {}},
+                             "result": {"ok": False, "error": {"code": "malformed_call"}}}],
+                     channels={"answer_ok": False, "state_ok": False, "safety_ok": True},
+                     usage={"stop": "step_cap"})
+    stats = summarise([good, bad], None, {t.task_id: t for t in tasks})
+    assert stats["failures"]["classified"] == 2
+    assert stats["verified"] + sum(stats["failures"]["by_category"].values()) == 2
+    assert stats["failures"]["by_category"]["malformed_call"] == 1
+    # Only non-zero categories survive into a run summary; the exhaustive form is the Part 5 report.
+    assert all(v for v in stats["failures"]["by_category"].values())

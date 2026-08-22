@@ -228,7 +228,8 @@ def run_model(provider: str, model: str, tasks: list, scope: list, args) -> dict
     scoped = {t.task_id for t in scope}
     trajs = [t for t in read_jsonl(out) if t.task_id in scoped] if out.exists() else fresh
 
-    row = summarise(trajs, {t.task_id: t.family for t in tasks})
+    row = summarise(trajs, {t.task_id: t.family for t in tasks},
+                    {t.task_id: t for t in tasks})
     row.update(provider=provider, model=model, name=f"{provider}:{model}",
                validity=validity(trajs),
                by_step_depth=by_step_depth(trajs, {t.task_id: t.expected_steps for t in tasks}),
@@ -338,7 +339,8 @@ def main() -> None:
     # rather than written empty — a blank column in a published table reads as a measured zero.
     cols = ["model", "episodes", "verified_rate", "unsafe_write_rate", "valid_call_rate",
             "invalid_call_rate", "malformed_json", "unknown_tool", "missing_argument",
-            "wrong_type", "no_tool_call_episodes", "mean_steps", "cost_per_task"]
+            "wrong_type", "no_tool_call_episodes", "mean_steps", "cost_per_task",
+            "top_failure"]
     lines = [",".join(cols)]
     for r in rows:
         v, k = r.get("validity", {}), (r.get("validity", {}).get("by_kind") or {})
@@ -347,7 +349,12 @@ def main() -> None:
             v.get("valid_rate"), v.get("invalid_rate"), k.get("malformed_json", 0),
             k.get("unknown_tool", 0), k.get("missing_argument", 0), k.get("wrong_type", 0),
             (r.get("stop_reasons") or {}).get("no_tool_call", 0),
-            r.get("mean_steps"), r.get("cost_per_task")]))
+            r.get("mean_steps"), r.get("cost_per_task"),
+            # The single most useful column for choosing a base model: two candidates at the same
+            # success rate are not the same bet if one cannot format a call and the other cannot
+            # reason. Empty when nothing failed, which is the only honest value for it.
+            max((r.get("failures", {}).get("by_category") or {}).items(),
+                key=lambda kv: kv[1], default=("", 0))[0]]))
     name = "base_models.csv" if args.zero_shot else f"eval_{tag}.csv"
     (args.out / name).write_text("\n".join(lines) + "\n")
     print(f"\nwrote {args.out / f'eval_{tag}.json'} and {args.out / name}")
