@@ -139,6 +139,18 @@ def task_stats(task_seed: int, world_seed: int) -> tuple[dict, dict]:
                 "min": min(len(t.paraphrases) for t in items),
                 "max": max(len(t.paraphrases) for t in items),
                 "mean": round(sum(len(t.paraphrases) for t in items) / len(items), 2)},
+            # The number the phrasing axis actually rests on. `canonical` counts the distinct
+            # strings a run sees with phrasing pinned; `all_forms` counts the pool that
+            # `--paraphrase sampled` draws from. They differ by ~8x, and until the collector could
+            # sample, only the first of them was ever reachable — the pool was generated, recorded
+            # here, and then never shown to a model.
+            "distinct_prompts": {
+                "canonical": len({t.prompt for t in items}),
+                "all_forms": len({para for t in items for para in t.paraphrases})},
+            # Distinct task *shapes* behind those prompts: the entity partition caps this, so it
+            # does not grow with `n` the way the task count does. Reported because a training-set
+            # size quoted without it overstates how much distinct behaviour was cloned.
+            "distinct_solutions": len({json.dumps(t.solution, sort_keys=True) for t in items}),
         }
 
         write_family = [t for t in items if t.family in T.WRITE_FAMILIES]

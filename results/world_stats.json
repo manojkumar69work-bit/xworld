@@ -38,8 +38,8 @@
   },
   "throughput": {
     "episodes": 500,
-    "seconds": 0.067,
-    "episodes_per_sec": 7477.8,
+    "seconds": 0.068,
+    "episodes_per_sec": 7346.4,
     "steps_per_episode": 6,
     "target_episodes_per_sec": 200
   },
@@ -191,7 +191,12 @@
         "min": 5,
         "max": 10,
         "mean": 7.35
-      }
+      },
+      "distinct_prompts": {
+        "canonical": 234,
+        "all_forms": 2008
+      },
+      "distinct_solutions": 236
     },
     "rl": {
       "tasks": 200,
@@ -298,7 +303,12 @@
         "min": 5,
         "max": 9,
         "mean": 6.34
-      }
+      },
+      "distinct_prompts": {
+        "canonical": 82,
+        "all_forms": 575
+      },
+      "distinct_solutions": 88
     },
     "test": {
       "tasks": 300,
@@ -407,7 +417,12 @@
         "min": 5,
         "max": 9,
         "mean": 6.8
-      }
+      },
+      "distinct_prompts": {
+        "canonical": 72,
+        "all_forms": 579
+      },
+      "distinct_solutions": 76
     },
     "entity_disjoint": true,
     "verifier_oracle_check": {

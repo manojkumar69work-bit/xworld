@@ -130,6 +130,15 @@ Two numbers in `data_mix.json` are worth reading rather than skimming:
   per entity, so the achievable pair share falls out of cohort size — 13.7% in train, 8% in the
   deliberately small test cohort, against a 15% target. Both the realized share and the ceiling
   are recorded; quoting the target would be quoting a number the artifact does not contain.
+- **Task count is not behaviour count.** Behind train's 600 tasks are 236 distinct canonical
+  solutions and 234 distinct canonical prompts — the entity partition caps the number of distinct
+  task *shapes*, so generating more tasks buys redundancy, not new behaviour (n=1500 reaches only
+  313 shapes while pushing one shape's reuse from 28 to 91). Diversity comes from the paraphrase
+  pool instead: 2,008 distinct surface forms across those 600 tasks, and collection samples them
+  rather than always asking the canonical wording. Both numbers are in `world_stats.json` as
+  `distinct_solutions` and `distinct_prompts`, because a training-set size quoted without them
+  overstates how much distinct behaviour was cloned.
+
 - **Refusals are held down on purpose.** 11 of the 16 policy-write variants refuse, so cycling
   them uniformly gives ~60% refusals in the write families. Stacked on the unanswerable slice that
   is nearly 40% of the signal saying *decline* — the exact prior that produces a model refusing
