@@ -53,6 +53,12 @@ class Trajectory:
     channels: dict | None = None
     reasons: tuple = ()
 
+    # Which paraphrase the episode was actually run on: an index into `task.paraphrases`, where 0
+    # is the canonical `task.prompt`. Stored because the surface form is a property of the episode,
+    # not of the task — without it a dataset built from sampled phrasings cannot be regenerated,
+    # and "which phrasings did the teacher fail on" is unanswerable.
+    surface_form: int = 0
+
     # Why this record exists, for the ones a human hand-checked. Free text, never parsed.
     notes: str = ""
 
