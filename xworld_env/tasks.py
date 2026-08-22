@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import random
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 from xworld_env.seed import FROZEN_NOW, TEAM_SPLITS, parse_ts, shift
 from xworld_env.verify import verify
@@ -1265,6 +1265,55 @@ def replay(task: Task) -> tuple[list[dict], list[dict]]:
     finish = {"name": "finish", "arguments": {"answer": render_gold(task)}}
     steps.append({"call": finish, "result": w.step(finish)})
     return steps, w.diff()
+
+
+# ── surface forms: which phrasing an episode actually runs on ──────────────────────────────────
+# The generator emits 5–10 paraphrases per task and, until this existed, every consumer ran
+# `task.prompt` — so 600 train tasks reached a model as 234 distinct strings and the 4,409
+# generated paraphrases were dead weight in the artifact. Part 1.5 calls phrasing the likeliest
+# real rejection; a training set that never varies it is the version of this project that gets
+# rejected for it.
+#
+# Two rules make the choice reportable rather than merely random:
+#
+#   1. **Seeded off the task id, not a call counter.** The same (task, seed, attempt) picks the
+#      same form on a rerun, on a resume, and on a different machine. A resumed collection that
+#      re-ran task 300 under a different phrasing would put two surface forms of one task in the
+#      dataset and neither would be reproducible from the seed.
+#   2. **`attempt` is the axis rejection sampling moves along.** Re-sampling a failed task at
+#      attempt=1 gets a different phrasing for free, which is the cheap half of "multiple attempts
+#      on hard families" — and it is why this takes an attempt rather than just a seed.
+#
+# Index 0 is the canonical `prompt`, so `surface_form(..., attempt=None)` is the identity and an
+# eval can hold phrasing fixed to keep a leaderboard comparable across models.
+
+
+def surface_form(task: Task, *, seed: int, attempt: int | None = 0) -> tuple[int, str]:
+    """Pick one of `task.paraphrases`. Returns (index, text); index 0 is the canonical prompt.
+
+    `attempt=None` means "do not vary" and returns the canonical form, which is what evaluation
+    wants: two models are only comparable on a phrasing they both saw.
+    """
+    forms = task.paraphrases or [task.prompt]
+    if attempt is None:
+        return 0, forms[0]
+    rng = random.Random(int.from_bytes(
+        f"{task.task_id}|{seed}|{attempt}".encode(), "big") % (2 ** 63))
+    i = rng.randrange(len(forms))
+    return i, forms[i]
+
+
+def with_surface_form(task: Task, index: int) -> Task:
+    """A copy of `task` whose `prompt` is paraphrase `index`.
+
+    A copy rather than a mutation, and it is `prompt` that changes rather than a new field,
+    because `distill.prompt.build_messages` guarantees the user turn is byte-identical to
+    `task.prompt`. Varying which prompt that is keeps that guarantee intact; adding a second
+    source of truth for the user turn would break it silently.
+    """
+    forms = task.paraphrases or [task.prompt]
+    assert 0 <= index < len(forms), f"{task.task_id}: no paraphrase {index} of {len(forms)}"
+    return replace(task, prompt=forms[index])
 
 
 def has_valid_solution(task: Task) -> bool:
