@@ -530,3 +530,100 @@ def test_a_model_that_never_calls_a_tool_is_collected_as_a_failure(tasks, world)
     assert not traj.verified()
     assert traj.usage["stop"] == "no_tool_call"
     assert summarise([traj])["stop_reasons"] == {"no_tool_call": 1}
+
+
+# ── surface forms ─────────────────────────────────────────────────────────────────────────────
+# The generator emits 5-10 paraphrases per task and, before these existed, nothing ever read them:
+# every episode ran `task.prompt`, so the phrasing axis Part 1.5 calls the likeliest real rejection
+# was generated into the artifact and then thrown away at collection time. The properties below are
+# the ones that make sampling them safe to point at a paid run.
+
+def test_the_canonical_prompt_is_paraphrase_zero(tasks):
+    """`surface_form(..., attempt=None)` has to be the identity, or pinning the phrasing for a
+    leaderboard would quietly change what every model was asked."""
+    for task in tasks:
+        assert task.paraphrases[0] == task.prompt
+        assert T.surface_form(task, seed=1, attempt=None) == (0, task.prompt)
+        assert T.with_surface_form(task, 0).prompt == task.prompt
+
+
+def test_the_chosen_form_is_reproducible_from_the_seed(tasks):
+    """Resume re-generates the split and re-picks the phrasing. If the pick moved, a resumed run
+    would put two wordings of one task in the dataset and neither would be regenerable."""
+    for task in tasks[:10]:
+        first = T.surface_form(task, seed=1, attempt=0)
+        assert first == T.surface_form(task, seed=1, attempt=0)
+        assert first[1] == task.paraphrases[first[0]]
+
+
+def test_sampling_actually_moves_off_the_canonical_prompt(tasks):
+    """The point of the feature. A selector that technically ran but returned index 0 every time
+    would leave the pool unused while reporting that it was sampled."""
+    picked = {T.surface_form(t, seed=1, attempt=0)[0] for t in tasks}
+    assert len(picked) > 1, "every task drew the same paraphrase index"
+    prompts = {T.surface_form(t, seed=1, attempt=0)[1] for t in tasks}
+    canonical = {t.prompt for t in tasks}
+    assert prompts != canonical, "sampling reproduced the canonical prompt set exactly"
+
+
+def test_a_second_attempt_rewords_the_task(tasks):
+    """`--attempt 1` is the cheap half of rejection sampling on hard families: it has to be a
+    different draw, not the same one under a new label."""
+    multi = [t for t in tasks if len(t.paraphrases) > 2]
+    moved = sum(T.surface_form(t, seed=1, attempt=0)[0] != T.surface_form(t, seed=1, attempt=1)[0]
+                for t in multi)
+    assert moved > len(multi) // 4, f"attempt 1 re-worded only {moved}/{len(multi)} tasks"
+
+
+def test_verification_does_not_depend_on_the_wording(tasks, world):
+    """The property the whole feature rests on: ground truth belongs to the task, not to how it was
+    phrased. If a paraphrase could fail a channel the canonical prompt passes, sampling would be
+    silently corrupting the training filter."""
+    for task in tasks[:6]:
+        for index in range(len(task.paraphrases)):
+            worded = T.with_surface_form(task, index)
+            traj = collect_one(worded, _canonical(task), world, max_steps=_steps(task),
+                               attempt=None)
+            assert traj.verified(), f"{task.task_id} form {index}: {traj.reasons}"
+
+
+def test_the_form_that_ran_is_recorded_on_the_trajectory(tasks, world):
+    """Which wording produced which episode is a property of the episode. Without it, "the phrasings
+    the teacher failed on" is unanswerable and the dataset is not regenerable from the seed."""
+    task = tasks[0]
+    traj = collect_one(task, _canonical(task), world, max_steps=_steps(task),
+                       paraphrase_seed=1, attempt=0)
+    expected, _ = T.surface_form(task, seed=1, attempt=0)
+    assert traj.surface_form == expected
+    assert Trajectory.from_dict(json.loads(json.dumps(traj.to_dict()))).surface_form == expected
+
+
+def test_pinning_the_phrasing_records_index_zero(tasks, world):
+    """`--paraphrase canonical` maps to `attempt=None`, and a run made that way has to say so on
+    every record — otherwise a canonical leaderboard is indistinguishable from a sampled one."""
+    traj = collect_one(tasks[0], _canonical(tasks[0]), world, max_steps=_steps(tasks[0]),
+                       attempt=None)
+    assert traj.surface_form == 0
+
+
+def test_a_second_attempt_gets_its_own_output_file():
+    """Resume keys on task ids. An attempt-1 pass appending to the attempt-0 file would skip every
+    task the first pass covered — costing nothing, collecting nothing, and exiting successfully."""
+    assert run_tag("auto", 0) == "", "the default must not rename the files already on disk"
+    assert run_tag("auto", 1) == "_a1"
+    assert run_tag("required", 2) == "_tcrequired_a2"
+
+
+def test_summarise_reports_which_phrasings_the_run_used(tasks, world):
+    """`results/collection.json` is where the claim "trained on varied phrasing" gets substantiated
+    or not, so the spread belongs in it rather than only in the per-episode records."""
+    trajs = [collect_one(t, _canonical(t), world, max_steps=_steps(t), paraphrase_seed=1, attempt=0)
+             for t in tasks[:8]]
+    forms = summarise(trajs)["surface_forms"]
+    assert forms["distinct_indices"] > 1
+    assert 0.0 <= forms["canonical_share"] <= 1.0
+
+    pinned = [collect_one(t, _canonical(t), world, max_steps=_steps(t), attempt=None)
+              for t in tasks[:4]]
+    assert summarise(pinned)["surface_forms"] == {"canonical_share": 1.0, "distinct_indices": 1}
+
