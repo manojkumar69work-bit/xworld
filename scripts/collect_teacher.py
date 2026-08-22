@@ -89,14 +89,19 @@ def slugify(provider: str, model: str) -> str:
     return f"{provider}_{model}".replace("/", "-").replace(":", "-")
 
 
-def run_tag(tool_choice: str) -> str:
+def run_tag(tool_choice: str, attempt: int = 0) -> str:
     """Filename suffix for a non-default sampler setting.
 
     Same argument as `slugify`: resume keys on task ids, so the same model collected at `auto` and
     at `required` sharing one file would have the second run skip everything the first did and
     report a comparison of nothing. The default stays unsuffixed so existing files keep their name.
+
+    `attempt` is here for exactly that reason. A second pass over the same split re-words every
+    task, and if it appended to the first pass's file the resume filter would skip all of it — the
+    run would cost nothing, collect nothing, and look successful. Separate files also keep the two
+    passes independently summarisable, which is what makes "yield at attempt 2" a readable number.
     """
-    return "" if tool_choice == "auto" else f"_tc{tool_choice}"
+    return ("" if tool_choice == "auto" else f"_tc{tool_choice}") + (f"_a{attempt}" if attempt else "")
 
 
 def pilot_scope(tasks: list, pilot: int | None) -> list:
@@ -120,8 +125,17 @@ def already_done(path: Path) -> set[str]:
     return {t.task_id for t in read_jsonl(path)}
 
 
-def collect_one(task, model, world: World, *, max_steps: int) -> Trajectory:
-    """One episode: reset, arm, run, verify. The caller owns the world and the retries."""
+def collect_one(task, model, world: World, *, max_steps: int,
+                paraphrase_seed: int = 0, attempt: int | None = 0) -> Trajectory:
+    """One episode: reset, arm, run, verify. The caller owns the world and the retries.
+
+    `attempt` selects the surface form: an int samples one of the task's paraphrases seeded off
+    `(task_id, paraphrase_seed, attempt)`, and `None` pins the canonical prompt. Verification is
+    unaffected either way — ground truth is a property of the task, not of how it was worded — so
+    the phrasing varies without any channel becoming less exact.
+    """
+    index, _ = T.surface_form(task, seed=paraphrase_seed, attempt=attempt)
+    task = T.with_surface_form(task, index)
     world.reset(seed=task.world_seed, now=task.now)
     # Between the reset and the first step, never before: reset clears the armed rate. This is the
     # environment-caused half of the error-recovery overlay, and a task with rate 0 must not be
@@ -131,6 +145,7 @@ def collect_one(task, model, world: World, *, max_steps: int) -> Trajectory:
         world.arm_failures(task.task_id, attempt=0, rate=task.failure_rate)
 
     traj = Agent(model, max_steps=max_steps, source="teacher").run(task, world)
+    traj.surface_form = index
     return traj.with_verdict(verify(task, traj.steps, traj.diff))
 
 
@@ -181,6 +196,14 @@ def summarise(trajs: list[Trajectory], families: dict | None = None) -> dict:
         "output_tokens": sum(t.usage.get("output_tokens", 0) for t in trajs),
         "seconds": round(sum(t.usage.get("seconds", 0.0) for t in trajs), 1),
         "by_family": _rate_by_family(trajs, families or {}),
+        # Which phrasings the run actually used. Index 0 is each task's canonical prompt, so a run
+        # collected with `--paraphrase canonical` reports 1.0 here and one with `sampled` reports
+        # the spread. Recorded because "the teacher was trained on varied phrasing" is a claim
+        # about the run, and this is the only place the run can substantiate it.
+        "surface_forms": {
+            "canonical_share": round(sum(t.surface_form == 0 for t in trajs) / n, 4),
+            "distinct_indices": len({t.surface_form for t in trajs}),
+        },
     }
 
 
@@ -221,6 +244,15 @@ def main() -> None:
                     help="`required` forces a tool call every turn, which stops a reasoning "
                          "teacher from narrating its answer instead of calling finish. Collection "
                          "only — evaluation must stay on `auto`, where no_tool_call is a score")
+    ap.add_argument("--paraphrase", default="sampled", choices=("sampled", "canonical"),
+                    help="`sampled` runs each task on one of its 5-10 generated paraphrases, "
+                         "seeded off the task id so a resume picks the same one; `canonical` pins "
+                         "task.prompt. Default sampled: this is training data, and phrasing is a "
+                         "generalisation axis the student is scored on")
+    ap.add_argument("--attempt", type=int, default=0,
+                    help="which sampling attempt this run is. Re-running a failed slice at "
+                         "--attempt 1 re-words every task, which is the cheap half of rejection "
+                         "sampling on hard families")
     ap.add_argument("--task-seed", type=int, default=1)      # matches build_world.py
     ap.add_argument("--world-seed", type=int, default=T.DEFAULT_WORLD_SEED)
     ap.add_argument("--out", type=Path, default=None)
@@ -228,7 +260,8 @@ def main() -> None:
                     help="ignore and overwrite an existing output file")
     args = ap.parse_args()
 
-    stem = f"{slugify(args.provider, args.model)}_{args.split}{run_tag(args.tool_choice)}"
+    stem = (f"{slugify(args.provider, args.model)}_{args.split}"
+            f"{run_tag(args.tool_choice, args.attempt)}")
     out = args.out or DATA / f"{stem}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
     if args.restart and out.exists():
@@ -251,6 +284,9 @@ def main() -> None:
 
     model = ChatModel(args.model, provider=args.provider, temperature=args.temperature,
                       max_tokens=args.max_tokens, tool_choice=args.tool_choice)
+    # `None` is the "do not vary" sentinel `T.surface_form` reads, so the flag maps to it here
+    # rather than being branched on at every episode.
+    attempt = args.attempt if args.paraphrase == "sampled" else None
     world = World(seed=args.world_seed)
     fresh: list[Trajectory] = []
     spent = 0.0
@@ -267,7 +303,8 @@ def main() -> None:
                     stopped = f"budget: ${spent:.4f} spent, next episode ~${nxt:.4f}"
                     break
             try:
-                traj = collect_one(task, model, world, max_steps=args.max_steps)
+                traj = collect_one(task, model, world, max_steps=args.max_steps,
+                                   paraphrase_seed=args.task_seed, attempt=attempt)
             except FatalProviderError as e:
                 # No credit, bad key, unknown model: true at task 600 as it was at task 1. Stop,
                 # so the operator reads one error instead of scrolling past six hundred.
@@ -297,6 +334,7 @@ def main() -> None:
                  world_seed=args.world_seed, max_steps=args.max_steps,
                  max_tokens=args.max_tokens, temperature=args.temperature,
                  tool_choice=args.tool_choice,
+                 paraphrase=args.paraphrase, attempt=args.attempt,
                  provider_errors=len(errors), stopped_early=stopped,
                  pilot=args.pilot,
                  # Which tasks this measurement covers. Recorded for pilots because that is where
