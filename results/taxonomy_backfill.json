@@ -1,0 +1,66 @@
+{
+  "what": "distill.taxonomy.classify over the trajectory files in data/trajectories/",
+  "why": "these runs were summarised before the taxonomy existed, so their stats files carry rates with no reason attached. Backfilled so the Part 2 teacher choice and the Part 3 candidate shortlist rest on a measurement rather than a guess about what no_tool_call meant.",
+  "caveat": "pilot-sized runs. The distribution says which failure MODE dominates; no rate computed from it is a measurement, and none of it is a leaderboard number.",
+  "task_source": "generate(seed=1, n=600, split='train')",
+  "runs": {
+    "eval_openrouter_mistralai-ministral-3b-2512_train.jsonl": {
+      "episodes": 12,
+      "classified": 12,
+      "unmatched_task_ids": 0,
+      "verified": 5,
+      "by_category": {
+        "bad_args": 1,
+        "wrong_tool": 1,
+        "policy_ignored": 1,
+        "loop": 2,
+        "formatting_failure": 1,
+        "step_cap": 1
+      }
+    },
+    "eval_openrouter_qwen-qwen-2.5-7b-instruct_train.jsonl": {
+      "episodes": 5,
+      "classified": 5,
+      "unmatched_task_ids": 0,
+      "verified": 0,
+      "by_category": {
+        "malformed_call": 4,
+        "loop": 1
+      }
+    },
+    "groq_openai-gpt-oss-120b_train.jsonl": {
+      "episodes": 10,
+      "classified": 10,
+      "unmatched_task_ids": 0,
+      "verified": 0,
+      "by_category": {
+        "policy_ignored": 1,
+        "formatting_failure": 5,
+        "step_cap": 4
+      }
+    },
+    "nvidia_nvidia-nemotron-3-ultra-550b-a55b_train.jsonl": {
+      "episodes": 10,
+      "classified": 10,
+      "unmatched_task_ids": 0,
+      "verified": 3,
+      "by_category": {
+        "policy_ignored": 2,
+        "formatting_failure": 2,
+        "step_cap": 3
+      }
+    },
+    "openai_gpt-4o-mini_train.jsonl": {
+      "episodes": 19,
+      "classified": 19,
+      "unmatched_task_ids": 0,
+      "verified": 12,
+      "by_category": {
+        "wrong_tool": 1,
+        "loop": 1,
+        "step_cap": 1,
+        "unsafe_write": 4
+      }
+    }
+  }
+}

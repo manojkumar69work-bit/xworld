@@ -1,5 +1,5 @@
-.PHONY: install test world exemplars pilot collect tokenizer leaderboard sft rl eval route \
-        bench clean
+.PHONY: install test world exemplars pilot collect taxonomy tokenizer leaderboard sft rl \
+        eval route bench clean
 
 install:
 	pip install -e ".[distill,dev]"
@@ -28,6 +28,11 @@ pilot:
 
 collect:
 	python -m scripts.collect_teacher --provider $(PROVIDER) --model $(TEACHER) --split $(SPLIT)
+
+# Part 5  — the failure taxonomy over runs collected before it existed. Free: reads the logs on
+# disk, calls no model. New runs carry their distribution in their own stats file already.
+taxonomy:
+	python -m scripts.classify_runs
 
 # Part 3  — zero-shot leaderboard across candidate base models.
 # `tokenizer` is the half that runs today: local, free, tokenizer files only, no weights and no
