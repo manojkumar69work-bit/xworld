@@ -166,7 +166,11 @@ def by_step_depth(trajs: list[Trajectory], depths: dict) -> dict:
 
 def run_model(provider: str, model: str, tasks: list, scope: list, args) -> dict:
     """One model over the scope. Resumable, budget-capped, and it never dies on one bad episode."""
-    stem = f"eval_{slugify(provider, model)}_{args.split}"
+    # The phrasing goes in the filename for the same reason `tool_choice` does in collection: the
+    # resume filter keys on task ids, so a `sampled` run appending to a `canonical` file would skip
+    # every task the first run covered and report a phrasing comparison it never made.
+    phrasing = "" if args.paraphrase == "canonical" else f"_ph{args.attempt}"
+    stem = f"eval_{slugify(provider, model)}_{args.split}{phrasing}"
     out = DATA / f"{stem}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
     if args.restart and out.exists():
@@ -193,7 +197,10 @@ def run_model(provider: str, model: str, tasks: list, scope: list, args) -> dict
                     stopped = f"budget: ${spent:.4f} spent, next episode ~${nxt:.4f}"
                     break
             try:
-                traj = collect_one(task, client, world, max_steps=args.max_steps)
+                traj = collect_one(task, client, world, max_steps=args.max_steps,
+                                   paraphrase_seed=args.task_seed,
+                                   attempt=(args.attempt if args.paraphrase == "sampled"
+                                            else None))
             except FatalProviderError as e:
                 # No credit, bad key, model not served: as true at task 100 as at task 1.
                 stopped = f"provider refused the run — {str(e)[:200]}"
@@ -251,6 +258,14 @@ def main() -> None:
     ap.add_argument("--tool-choice", default="auto", choices=("auto",),
                     help="auto only. Forcing a tool call answers by fiat the question of whether "
                          "the model calls tools, which is half of what a base model is measured on")
+    ap.add_argument("--paraphrase", default="canonical", choices=("canonical", "sampled"),
+                    help="which surface form each task is asked in. Default `canonical` — unlike "
+                         "collection, a leaderboard compares models to each other, and two models "
+                         "asked the same task in different words did not sit the same exam. "
+                         "`sampled` is for measuring phrasing robustness on one model")
+    ap.add_argument("--attempt", type=int, default=0,
+                    help="with --paraphrase sampled, which sampling attempt to draw. Two runs at "
+                         "different attempts on one model are the phrasing-robustness measurement")
     ap.add_argument("--task-seed", type=int, default=1)
     ap.add_argument("--world-seed", type=int, default=T.DEFAULT_WORLD_SEED)
     ap.add_argument("--out", type=Path, default=RESULTS)
@@ -309,9 +324,13 @@ def main() -> None:
                # The one decoding setting the whole table was measured under (pitfall 18).
                "decoding": {"temperature": args.temperature, "max_tokens": args.max_tokens,
                             "tool_choice": "auto", "max_steps": args.max_steps},
+               # Which surface form every model in this table was asked in. A leaderboard is only
+               # a leaderboard if this is one value for all its rows.
+               "phrasing": {"paraphrase": args.paraphrase, "attempt": args.attempt},
                "models": rows}
     args.out.mkdir(parents=True, exist_ok=True)
-    tag = "zero_shot" if args.zero_shot else args.split
+    tag = ("zero_shot" if args.zero_shot else args.split) + (
+        "" if args.paraphrase == "canonical" else f"_ph{args.attempt}")
     (args.out / f"eval_{tag}.json").write_text(json.dumps(payload, indent=2) + "\n")
 
     # Part 3's deliverable. Two of the spec's five measurements are not here: RAM at 4-bit and
