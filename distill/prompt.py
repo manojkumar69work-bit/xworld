@@ -13,6 +13,10 @@ Three rules:
      stop; it surfaces as step_cap and loop failures you'll blame on reasoning for a week.
 """
 
+from __future__ import annotations
+
+import json
+
 # Stop on the model family's own tool-call terminator, never on a bare brace: stop="}" truncates
 # any call with a nested argument object, and lands in your logs as malformed_call.
 TOOL_CALL_END: str = "</tool_call>"   # verify against the chosen base model's template
@@ -67,6 +71,76 @@ def build_messages(task, system: str = SYSTEM_PROMPT) -> list[dict]:
         system = f"{system}\n\nThe current time is {now}."
     return [{"role": "system", "content": system},
             {"role": "user", "content": task.prompt if hasattr(task, "prompt") else str(task)}]
+
+
+# ── trajectory → chat messages: the one serialization ─────────────────────────────────────────
+# Two encodings, and the difference is not cosmetic:
+#
+#   WIRE     — `arguments` as a JSON *string*. What `models.py` POSTs, what `agent.py` puts in
+#              history, and what `estimate_tokens` measures.
+#   TEMPLATE — `arguments` as a dict. What `apply_chat_template` wants. Passing the wire shape to
+#              a template renders the JSON string quoted inside it, inflating every token count
+#              and — worse for this module — changing the training text.
+WIRE = "wire"
+TEMPLATE = "template"
+
+
+def call_id(i: int) -> str:
+    """A 9-character alphanumeric tool-call id.
+
+    Not decorative: Mistral's chat template validates the format and raises on anything else, so
+    a trajectory serialized with `f"call_{i}"` renders on three of the four Part 3 candidates and
+    crashes on the fourth — after the first three have already reported.
+    """
+    return f"c{i:08d}"
+
+
+def to_messages(task, steps, *, encoding: str = TEMPLATE, system: str = SYSTEM_PROMPT,
+                include_last_result: bool = True) -> list[dict]:
+    """`(task, [{"call": ..., "result": ...}, ...])` → a chat message list.
+
+    THE serialization, and the reason it lives here rather than in the two callers that grew their
+    own. `scripts/tokenizer_bench.py` measured episode length with one copy of this loop and
+    `build()` would have trained on a second; the numbers in the Part 3 table would then describe
+    a sequence that no training run ever saw, and nothing would have failed to say so.
+
+    `steps` is the trajectory shape verbatim — `Trajectory.steps`, and also what `verify()`
+    consumes — so a collected episode, a canonical solution replayed through the World and an
+    authored exemplar all serialize through this one path.
+
+    `include_last_result=False` drops the final tool result, which is what an RL rollout wants
+    when it is about to sample the next turn: the result is already in the prompt it was given.
+    """
+    assert encoding in (WIRE, TEMPLATE), encoding
+    msgs = build_messages(task, system)
+    last = len(steps) - 1
+    for i, step in enumerate(steps):
+        call = step.get("call") or {}
+        args = call.get("arguments") or {}
+        cid = call_id(i)
+        msgs.append({"role": "assistant", "content": None,
+                     "tool_calls": [{"id": cid, "type": "function",
+                                     "function": {"name": call.get("name"),
+                                                  "arguments": (json.dumps(args)
+                                                                if encoding == WIRE else args)}}]})
+        if i == last and not include_last_result:
+            break
+        msgs.append({"role": "tool", "tool_call_id": cid, "name": call.get("name"),
+                     "content": json.dumps(step.get("result"))})
+    return msgs
+
+
+def trajectory_messages(traj, task, **kw) -> list[dict]:
+    """`to_messages` for a `Trajectory`, ignoring the wire history it already carries.
+
+    A collected trajectory has `messages` on it — the provider message list as actually sent. That
+    is the right record of what happened and the wrong thing to train on: it is one provider's
+    encoding, it carries that provider's call ids, and for a malformed call it holds the repaired
+    arguments `agent.py` wrote to keep the episode alive. Re-serializing from `steps` gives one
+    canonical encoding for every teacher, which is what makes trajectories from three providers a
+    single training set.
+    """
+    return to_messages(task, traj.steps, **kw)
 
 
 def build(trajectory, for_training: bool) -> tuple[str, list[int]]:
