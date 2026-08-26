@@ -392,3 +392,32 @@ def build(trajectory, for_training: bool, *, tok, tools=None) -> tuple[str, list
     return r.text, r.mask
 
 
+def masked_preview(r: Rendered, tok, *, width: int = 96) -> str:
+    """The masked sequence, printable.
+
+    The spec asks for one assertion that prints this for a real multi-turn example and for it to
+    be eyeballed before a single run launches, because every failure this module guards against is
+    invisible in the loss curve and obvious here. Trained tokens are wrapped in «»; everything
+    else is what the model reads and is not scored on.
+    """
+    out: list[str] = []
+    run: list[str] = []
+    trained: int | None = None
+
+    def flush() -> None:
+        if run:
+            out.append(f"«{''.join(run)}»" if trained else "".join(run))
+            run.clear()
+
+    for tid, m in zip(r.ids, r.mask):
+        if m != trained:
+            flush()
+            trained = m
+        run.append(tok.decode([tid]))
+    flush()
+    body = "".join(out)
+    header = (f"{len(r.ids)} tokens, {r.trained_tokens} trained "
+              f"({100 * r.trained_fraction:.1f}%), aligned={r.aligned}, "
+              f"terminators_trained={r.terminators_trained}\n")
+    lines = [body[i:i + width] for i in range(0, len(body), width)]
+    return header + "\n".join(lines)
