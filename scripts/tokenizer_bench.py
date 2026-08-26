@@ -58,7 +58,7 @@ import warnings
 from pathlib import Path
 
 from distill.agent import _CHARS_PER_TOKEN, estimate_tokens
-from distill.prompt import EOS, SYSTEM_PROMPT, TOOL_CALL_END, build_messages
+from distill.prompt import EOS, TEMPLATE, TOOL_CALL_END, WIRE, to_messages
 from xworld_env import tasks as T
 from xworld_env.tools import TOOLS, tool_schemas
 from xworld_env.world import World
@@ -125,6 +125,11 @@ def episodes(n: int, task_seed: int, world_seed: int, split: str) -> list[dict]:
                    renders the JSON string quoted inside the template, inflating every count.
     Same conversation, two encodings; keeping both is what makes the estimator comparison valid.
 
+    Both come from `prompt.to_messages`, not from a loop in here. This script used to serialize
+    trajectories itself, which made it the second implementation of a thing `prompt.build()` also
+    needs — and two serializers means the episode lengths measured below describe a sequence the
+    trainer never sees, with nothing failing to say so.
+
     Uses the train split by default. The 300-task test set is frozen and is not read here — token
     counting would not tune anything against it, but "looked at it twice, max" is easier to keep
     when nothing casually opens it.
@@ -134,26 +139,19 @@ def episodes(n: int, task_seed: int, world_seed: int, split: str) -> list[dict]:
     out = []
     for task in items:
         world.reset()
-        wire = build_messages(task, SYSTEM_PROMPT)
-        template = [dict(m) for m in wire]
-        calls, results = [], []
-        for i, call in enumerate(task.solution):
+        steps, calls, results = [], [], []
+        for call in task.solution:
             args = call.get("arguments", {})
             result = world.step({"name": call["name"], "arguments": args})
-            # A 9-character alphanumeric id: Mistral's template validates the format and rejects
-            # anything else, and a bench that crashed on candidate 4 would report three.
-            cid = f"c{i:08d}"
+            steps.append({"call": {"name": call["name"], "arguments": args}, "result": result})
+            # Sorted keys so the per-call token count is a property of the call and not of the
+            # order the generator happened to build its argument dict in.
             calls.append(json.dumps({"name": call["name"], "arguments": args}, sort_keys=True))
             results.append(json.dumps(result))
-            for msgs, encoded in ((wire, json.dumps(args)), (template, args)):
-                msgs.append({"role": "assistant", "content": None,
-                             "tool_calls": [{"id": cid, "type": "function",
-                                             "function": {"name": call["name"],
-                                                          "arguments": encoded}}]})
-                msgs.append({"role": "tool", "tool_call_id": cid, "name": call["name"],
-                             "content": results[-1]})
         out.append({"task_id": task.task_id, "family": task.family, "steps": len(task.solution),
-                    "wire": wire, "template": template, "calls": calls, "results": results})
+                    "wire": to_messages(task, steps, encoding=WIRE),
+                    "template": to_messages(task, steps, encoding=TEMPLATE),
+                    "calls": calls, "results": results})
     world.close()
     return out
 
