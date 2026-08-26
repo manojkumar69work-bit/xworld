@@ -11,11 +11,36 @@ Three rules:
      hallucinate database rows — catastrophic, and invisible in the loss curve.
   3. The terminator goes INSIDE the unmasked span. Mask off EOS and the model never learns to
      stop; it surfaces as step_cap and loop failures you'll blame on reasoning for a week.
+
+Rule 1 is why `build()` takes a tokenizer instead of a model name and never renders anything
+itself. The masking logic below is family-agnostic on purpose: it asks the template three
+questions and derives every boundary from the answers, so the same code masks Qwen's ChatML,
+Llama's header blocks and Mistral's `[TOOL_CALLS]` without a branch per family. The three
+questions are:
+
+    render(messages[:i])                              — everything before this turn
+    render(messages[:i], add_generation_prompt=True)   — ...plus the header the model is
+                                                        handed at inference but never writes
+    render(messages[:i+1])                            — ...plus the turn itself
+
+The middle one is the load-bearing trick. **Where the generation prompt ends is where the
+model starts writing**, by the template's own definition, so it is also exactly where the
+trained span must start — and it makes the inference prompt a literal character prefix of the
+training text rather than something asserted to resemble it. Getting this from the template
+instead of from a hand-written `"<|im_start|>assistant\\n"` is the difference between a mask
+that is right for the chosen model and a mask that is right for the model the author had in
+mind.
+
+**What is deliberately NOT done here: no token-level heuristics.** Spans are located in
+characters, then converted to token indices by re-encoding prefixes and asserting the full
+encoding agrees. A mask misaligned by one token is invisible in the loss curve, so alignment is
+proved rather than assumed — `_boundaries` raises if a span boundary falls inside a token.
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 
 # ── terminators ───────────────────────────────────────────────────────────────────────────────
 # Stop on the model family's own tool-call terminator, never on a bare brace: stop="}" truncates
@@ -68,10 +93,9 @@ if the task is beyond what you can work out with these tools."""
 def build_messages(task, system: str = SYSTEM_PROMPT) -> list[dict]:
     """The opening message list for one episode: system + the task as the user turn.
 
-    Separate from `build()` on purpose. This is the *provider* message list, which exists today
-    and does not depend on any base model; `build()` renders a finished trajectory into training
-    text plus a loss mask, which cannot be written honestly until Part 3 picks the base model
-    whose chat template it must match.
+    Separate from `build()` on purpose. This is the *provider* message list, which depends on no
+    base model; `build()` renders a finished trajectory into training text plus a loss mask, which
+    needs the tokenizer whose template it must match.
 
     **The episode clock is stated, not discovered.** 35% of generated prompts are relative to
     `task.now` — "in the last 7 days", "right now", "at 02:00" — and no tool in the environment
@@ -213,12 +237,158 @@ def stop_sequences(step_kind: str, tok=None, *, rendered: str | None = None) -> 
     raise ValueError(f"unknown step_kind {step_kind!r}")
 
 
-def build(trajectory, for_training: bool) -> tuple[str, list[int]]:
+# ── the mask ──────────────────────────────────────────────────────────────────────────────────
+@dataclass
+class Span:
+    """One message's footprint in the rendered text, in characters and in tokens."""
+
+    index: int
+    role: str
+    trained: bool
+    char_start: int
+    char_end: int
+    tok_start: int
+    tok_end: int
+    # An assistant span whose start came from the generation prompt. False means the template's
+    # `add_generation_prompt=True` output was not a prefix of the rendered turn, so the assistant
+    # header could not be isolated and is inside the trained span. Recorded, not silently fixed.
+    aligned: bool = True
+    # The turn's terminator was found inside the trained span. Rule 3; False is a training bug.
+    terminator_trained: bool = True
+
+
+@dataclass
+class Rendered:
+    text: str
+    mask: list[int]
+    ids: list[int] = field(default_factory=list)
+    spans: list[Span] = field(default_factory=list)
+
+    @property
+    def aligned(self) -> bool:
+        return all(s.aligned for s in self.spans if s.role == "assistant")
+
+    @property
+    def terminators_trained(self) -> bool:
+        return all(s.terminator_trained for s in self.spans if s.trained)
+
+    @property
+    def trained_tokens(self) -> int:
+        return sum(self.mask)
+
+    @property
+    def trained_fraction(self) -> float:
+        """In a 5-step episode this runs under 20%. Worth printing on every training run: a
+        number far from it means the mask is masking the wrong thing."""
+        return self.trained_tokens / max(1, len(self.mask))
+
+
+def _render(tok, messages, tools, *, generation_prompt: bool = False) -> str:
+    if not messages:
+        return ""
+    return tok.apply_chat_template(list(messages), tokenize=False, tools=tools,
+                                   add_generation_prompt=generation_prompt)
+
+
+def _boundaries(tok, text: str, positions) -> tuple[list[int], dict[int, int]]:
+    """Character offsets → token indices, with the alignment proved rather than assumed.
+
+    Each boundary is converted by encoding the prefix that ends there, and the result is asserted
+    to be a true prefix of the full encoding. That assertion is the whole point: a boundary that
+    falls inside a token would slide the mask by one and train the model on the first token of a
+    tool result, or stop training one token before EOS. Both are invisible in the loss curve, and
+    the second one is the "model never stops" failure the module docstring warns about.
+    """
+    ids = list(tok.encode(text, add_special_tokens=False))
+    out: dict[int, int] = {}
+    for pos in sorted({0, len(text), *positions}):
+        prefix = list(tok.encode(text[:pos], add_special_tokens=False))
+        n = len(prefix)
+        assert ids[:n] == prefix, (
+            f"span boundary at char {pos} does not fall on a token boundary — the mask would be "
+            f"misaligned by a token. Rendered text around it: {text[max(0, pos - 40):pos + 40]!r}")
+        out[pos] = n
+    return ids, out
+
+
+def render(messages, *, tok, tools=None, for_training: bool = True) -> Rendered:
+    """Render a chat message list to text plus a per-token loss mask (1 = train on this token).
+
+    `for_training=False` returns the inference prompt for the next turn — the same messages with
+    the template's generation prompt appended, and an all-zero mask. Callers get it from here
+    rather than calling `apply_chat_template` themselves so that the prompt the model is sampled
+    on and the text it was trained on cannot come from two different code paths.
+
+    Trained spans are the assistant turns and nothing else, each starting where the generation
+    prompt ends and ending at the turn's own terminator inclusive. The training text is then
+    truncated at the last trained token: whatever follows it — a trailing newline, or a dangling
+    tool result from an episode that hit the step cap — contributes nothing to the loss and only
+    spends sequence length.
+    """
+    messages = list(messages)
+    if not for_training:
+        text = _render(tok, messages, tools, generation_prompt=True)
+        ids = list(tok.encode(text, add_special_tokens=False))
+        return Rendered(text=text, mask=[0] * len(ids), ids=ids)
+
+    assert messages, "nothing to train on"
+    prefixes = [_render(tok, messages[:i], tools) for i in range(len(messages) + 1)]
+    for i in range(len(messages)):
+        assert prefixes[i + 1].startswith(prefixes[i]), (
+            f"the template is not prefix-monotone at message {i} ({messages[i].get('role')}): "
+            f"rendering one more message rewrote what came before it, so per-turn spans cannot be "
+            f"located and this template cannot be masked by prefix rendering.")
+
+    full = prefixes[-1]
+    eos = terminators(tok, rendered=full)["eos"]
+    raw: list[Span] = []
+    for i, msg in enumerate(messages):
+        start, end = len(prefixes[i]), len(prefixes[i + 1])
+        if msg.get("role") != "assistant":
+            raw.append(Span(i, msg.get("role", "?"), False, start, end, 0, 0))
+            continue
+        # Where the model starts writing, by the template's own definition.
+        gen = _render(tok, messages[:i], tools, generation_prompt=True)
+        aligned = gen.startswith(prefixes[i]) and prefixes[i + 1].startswith(gen)
+        if aligned:
+            start = len(gen)
+        # Rule 3: the terminator is the last thing trained, and anything after it is scaffolding
+        # for the next turn.
+        cut = full.rfind(eos, start, end)
+        terminator = cut >= 0
+        if terminator:
+            end = cut + len(eos)
+        raw.append(Span(i, "assistant", True, start, end, 0, 0, aligned, terminator))
+
+    trained_end = max((s.char_end for s in raw if s.trained), default=0)
+    assert trained_end, "no assistant turn in this trajectory — there is nothing to train on"
+    text = full[:trained_end]
+    spans = [s for s in raw if s.char_start < trained_end]
+    for s in spans:
+        s.char_end = min(s.char_end, trained_end)
+
+    ids, at = _boundaries(tok, text, [p for s in spans for p in (s.char_start, s.char_end)])
+    mask = [0] * len(ids)
+    for s in spans:
+        s.tok_start, s.tok_end = at[s.char_start], at[s.char_end]
+        if s.trained:
+            for t in range(s.tok_start, s.tok_end):
+                mask[t] = 1
+    return Rendered(text=text, mask=mask, ids=ids, spans=spans)
+
+
+def build(trajectory, for_training: bool, *, tok, tools=None) -> tuple[str, list[int]]:
     """Render a trajectory to text plus a per-token loss mask (1 = train on this token).
 
     Invariant asserted in tests: the inference prompt is a strict PREFIX of the training text,
     and nothing before the first assistant token is unmasked.
+
+    Takes the chat message list from `to_messages`, or anything else that renders through the
+    tokenizer's template. The 2-tuple is the shape the integrity check in `tests/test_smoke.py`
+    pins; `render()` returns the same work with the spans attached, which is what a trainer and
+    the eyeball check below want.
     """
-    raise NotImplementedError
+    r = render(trajectory, tok=tok, tools=tools, for_training=for_training)
+    return r.text, r.mask
 
 
