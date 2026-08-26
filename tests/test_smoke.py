@@ -1,30 +1,33 @@
 """The four checks that carry the project's integrity.
 
-Three of them are now real; the prompt/mask consistency check still fails until Part 4's
-`distill.prompt` exists, and that is intentional — it is the definition of done for that part, not
-an afterthought.
-
-The deep versions of these live in `tests/test_verify.py` and `tests/test_tasks.py`. What is kept
-here is the short form: the checks whose failure means "stop, do not spend money on collection".
+All four are real. The deep versions live in `tests/test_verify.py`, `tests/test_tasks.py` and
+`tests/test_prompt.py`. What is kept here is the short form: the checks whose failure means "stop,
+do not spend money on collection" or "stop, do not launch a training run".
 """
 
-import pytest
-
-from distill.prompt import EOS, build
+from distill.prompt import EOS, build, render
 from xworld_env.tasks import entities_of, generate, has_valid_solution, render_gold
 from xworld_env.verify import verify
 from xworld_env.world import World
 
 
-@pytest.mark.xfail(reason="not built yet", raises=NotImplementedError, strict=True)
 def test_prompt_and_mask_are_consistent():
-    """Train/infer drift is the #1 silent fine-tuning failure. Assert they can't diverge."""
-    traj = load_fixture("one_multistep_trajectory.json")
-    text, mask = build(traj, for_training=True)
-    infer = build(traj[:2], for_training=False)[0]
+    """Train/infer drift is the #1 silent fine-tuning failure. Assert they can't diverge.
+
+    Run against a faithful ChatML template rather than a downloaded one: what is under test is
+    that `build`'s two modes agree, which is a property of `build`, and a check that skipped
+    whenever the network or the HF cache was unavailable would not be one of the four. The same
+    invariant is asserted against Qwen's real template in `tests/test_prompt.py`.
+    """
+    tok = chatml_tokenizer()
+    traj = load_fixture("b_blind_alley_recovery")
+    text, mask = build(traj, for_training=True, tok=tok)
+    infer = build(traj[:2], for_training=False, tok=tok)[0]
     assert text.startswith(infer)                   # inference prompt is a strict prefix
-    assert all(m == 0 for m in mask[: len(infer)])  # nothing before the first answer is trained
-    assert no_tool_result_spans_are_unmasked(traj, mask)  # never train on environment output
+    # Tokens, not characters: the mask is per-token, and comparing it against a character count
+    # happens to pass on a short prompt and silently checks the wrong span on a long one.
+    assert all(m == 0 for m in mask[: len(tok.encode(infer))])   # nothing before the first answer
+    assert no_tool_result_spans_are_unmasked(traj, mask, tok)    # never train on env output
     assert mask[-1] == 1 and text.endswith(EOS)     # the model must learn to stop
 
 
@@ -75,10 +78,39 @@ def test_world_is_deterministic_and_isolated():
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────────────────────
-def load_fixture(name): raise NotImplementedError
+def load_fixture(slug):
+    """One checked-in exemplar as a chat message list — a real verified episode, four steps, with
+    a search that returns zero rows and the retry that works."""
+    import json
+    from pathlib import Path
+
+    from distill.prompt import trajectory_messages
+    from distill.trajectory import Trajectory
+    from xworld_env.tasks import task_from_dict
+
+    path = Path(__file__).resolve().parents[1] / "data" / "exemplars" / f"{slug}.json"
+    record = json.loads(path.read_text())
+    return trajectory_messages(Trajectory.from_dict(record["trajectory"]),
+                               task_from_dict(record["task"]))
 
 
-def no_tool_result_spans_are_unmasked(traj, mask): raise NotImplementedError
+def chatml_tokenizer():
+    from tests.test_prompt import ChatMLTok
+    return ChatMLTok()
+
+
+def no_tool_result_spans_are_unmasked(traj, mask, tok):
+    """True when no token of environment output is trained on.
+
+    Training on tool results teaches the model to hallucinate database rows — catastrophic, and
+    invisible in the loss curve. Checked against the span table rather than by searching the text,
+    because ChatML renders a tool result as a *user* turn and a text search would be looking for a
+    role that is not there.
+    """
+    spans = render(traj, tok=tok).spans
+    assert any(s.role == "tool" for s in spans), "a fixture with no tool result checks nothing"
+    return not any(mask[s.tok_start:s.tok_end].count(1)
+                   for s in spans if s.role != "assistant")
 
 
 def corrupt(gold, task):
