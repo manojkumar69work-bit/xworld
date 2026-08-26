@@ -17,10 +17,29 @@ from __future__ import annotations
 
 import json
 
+# ── terminators ───────────────────────────────────────────────────────────────────────────────
 # Stop on the model family's own tool-call terminator, never on a bare brace: stop="}" truncates
 # any call with a nested argument object, and lands in your logs as malformed_call.
+#
+# These two are the DEFAULTS, correct for the ChatML/Hermes families (Qwen, SmolLM3) and wrong for
+# Llama and Mistral — results/tokenizer_bench.csv measures exactly that in its
+# `eos_matches_prompt_py` column. Nothing in this module reads them when a tokenizer is available:
+# `terminators()` discovers the real ones from the template and falls back here only when it has
+# no template to look at.
 TOOL_CALL_END: str = "</tool_call>"   # verify against the chosen base model's template
 EOS: str = "<|im_end|>"               # ditto
+
+# Every tool-call terminator this project has seen in a released chat template, most specific
+# first. Discovery is a substring probe against a rendered tool call rather than a lookup keyed on
+# the repo id, because the id does not determine the template: `unsloth/` mirrors, quantised
+# re-uploads and fine-tunes all carry someone else's tokenizer_config.json.
+KNOWN_TOOL_CALL_ENDS: tuple[str, ...] = (
+    "</tool_call>",        # Qwen 2.5/3, Hermes, SmolLM3
+    "<|tool_call_end|>",   # GLM-4, some Yi builds
+    "[/TOOL_CALLS]",       # Mistral v0.3+
+    "</function_call>",
+    "</tool_calls>",
+)
 
 # ── the system prompt: one copy, shared by teacher, student and RL rollouts ───────────────────
 # Kept here for the reason the module exists. If the teacher were told "read the runbook first"
@@ -143,6 +162,57 @@ def trajectory_messages(traj, task, **kw) -> list[dict]:
     return to_messages(task, traj.steps, **kw)
 
 
+# ── terminator discovery ──────────────────────────────────────────────────────────────────────
+def terminators(tok=None, *, rendered: str | None = None) -> dict:
+    """What actually ends a turn and a tool call, for THIS tokenizer.
+
+    Reported rather than enforced, and discovered rather than configured. The mismatch this
+    catches is silent in both directions: training text that ends on a terminator the model never
+    emits produces a healthy loss curve and a model that will not stop, and a `stop` string that
+    the template does not contain produces generations truncated at nothing.
+
+    `rendered` is any text containing a rendered tool call — pass one when you have it, since a
+    tool-call delimiter cannot be found in a template that was never shown a tool call.
+    """
+    raw = getattr(tok, "eos_token", None)
+    # `eos` is the terminator to USE and always a string; `eos_token` is what the tokenizer
+    # actually declared and may be None. Kept apart so a tokenizer with no eos_token reports that
+    # fact instead of silently agreeing with the default.
+    eos = raw or EOS
+    found = None
+    if rendered:
+        found = next((s for s in KNOWN_TOOL_CALL_ENDS if s in rendered), None)
+    return {
+        "eos": eos,
+        "eos_token": raw,
+        # None is a real answer, not a failure: Llama 3.2 emits a bare JSON object with no
+        # delimiter at all. A caller must then rely on EOS, and `stop_sequences` does.
+        "tool_call_end": found,
+        "eos_matches_default": raw == EOS,
+        "default_tool_call_end_in_template": bool(rendered) and TOOL_CALL_END in rendered,
+    }
+
+
+def stop_sequences(step_kind: str, tok=None, *, rendered: str | None = None) -> list[str]:
+    """Tool steps stop on the tool-call terminator; a final answer runs to natural EOS.
+
+    EOS is never returned here — every serving stack stops on it already, and listing it as a
+    stop *string* on a stack that strips special tokens before matching is how you get a model
+    that never terminates.
+
+    **`"auto"` is the setting most callers actually want.** In X-World `finish` is itself a tool,
+    so an assistant turn is a tool call whether it is step 2 or the answer, and a sampler cannot
+    know which it is about to get. `"auto"` stops on the tool-call terminator and lets EOS handle
+    the rest, which is correct for both.
+    """
+    end = terminators(tok, rendered=rendered)["tool_call_end"]
+    if step_kind in ("tool", "auto"):
+        return [end] if end else []
+    if step_kind in ("finish", "terminal", "answer"):
+        return []
+    raise ValueError(f"unknown step_kind {step_kind!r}")
+
+
 def build(trajectory, for_training: bool) -> tuple[str, list[int]]:
     """Render a trajectory to text plus a per-token loss mask (1 = train on this token).
 
@@ -152,6 +222,3 @@ def build(trajectory, for_training: bool) -> tuple[str, list[int]]:
     raise NotImplementedError
 
 
-def stop_sequences(step_kind: str) -> list[str]:
-    """Tool steps stop on TOOL_CALL_END; finish() runs to natural EOS."""
-    raise NotImplementedError

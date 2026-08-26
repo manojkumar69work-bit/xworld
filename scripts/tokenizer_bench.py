@@ -58,7 +58,7 @@ import warnings
 from pathlib import Path
 
 from distill.agent import _CHARS_PER_TOKEN, estimate_tokens
-from distill.prompt import EOS, TEMPLATE, TOOL_CALL_END, WIRE, to_messages
+from distill.prompt import EOS, TEMPLATE, TOOL_CALL_END, WIRE, terminators, to_messages
 from xworld_env import tasks as T
 from xworld_env.tools import TOOLS, tool_schemas
 from xworld_env.world import World
@@ -247,13 +247,19 @@ def measure(repo: str, eps: list[dict], schemas: list[dict]) -> dict:
         "vs_full_context": _err(err_full, totals),
     }
 
-    # prompt.py's terminators against this template's reality.
+    # prompt.py's terminators against this template's reality. Discovered by `prompt.terminators`
+    # rather than compared here, so the strings `stop_sequences()` will hand a serving stack are
+    # the same strings this table reports as present.
+    t = terminators(tok, rendered=probe)
     row["terminators"] = {
-        "eos_token": tok.eos_token,
+        "eos_token": t["eos_token"],
         "prompt_py_eos": EOS,
-        "eos_matches": tok.eos_token == EOS,
+        "eos_matches": t["eos_matches_default"],
         "prompt_py_tool_call_end": TOOL_CALL_END,
-        "tool_call_end_in_template": TOOL_CALL_END in probe,
+        "tool_call_end_in_template": t["default_tool_call_end_in_template"],
+        # What a caller should actually stop on for this family — None when the template uses no
+        # tool-call delimiter at all, which is Llama 3.2's answer and is not a failure.
+        "discovered_tool_call_end": t["tool_call_end"],
     }
     return row
 
