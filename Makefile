@@ -29,6 +29,8 @@ pilot:
 collect:
 	python -m scripts.collect_teacher --provider $(PROVIDER) --model $(TEACHER) --split $(SPLIT)
 
+RECOVERY ?= 0.175
+
 # Part 5  — the failure taxonomy over runs collected before it existed. Free: reads the logs on
 # disk, calls no model. New runs carry their distribution in their own stats file already.
 taxonomy:
