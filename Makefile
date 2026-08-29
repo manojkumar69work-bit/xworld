@@ -29,6 +29,9 @@ pilot:
 collect:
 	python -m scripts.collect_teacher --provider $(PROVIDER) --model $(TEACHER) --split $(SPLIT)
 
+# Part 2 / 4 — apply the filter and write the fit/val files the trainer opens. Free: reads the
+# trajectories on disk, calls no model, so re-run it after every collection pass and after every
+# change to the filter. RECOVERY=0 builds the ablation arm alongside the default one.
 RECOVERY ?= 0.175
 TOKENIZER ?=
 
