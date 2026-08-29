@@ -1,4 +1,4 @@
-.PHONY: install test world exemplars pilot collect taxonomy tokenizer leaderboard sft rl \
+.PHONY: install test world exemplars pilot collect dataset taxonomy tokenizer leaderboard sft rl \
         eval route bench clean
 
 install:
