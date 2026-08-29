@@ -1,5 +1,5 @@
-.PHONY: install test world exemplars pilot collect dataset taxonomy tokenizer leaderboard sft rl \
-        eval route bench clean
+.PHONY: install test world exemplars pilot collect dataset taxonomy tokenizer leaderboard \
+        sft sft-cuda rl eval route bench clean
 
 install:
 	pip install -e ".[distill,dev]"
