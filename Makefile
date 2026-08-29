@@ -32,6 +32,10 @@ collect:
 RECOVERY ?= 0.175
 TOKENIZER ?=
 
+dataset:
+	python -m scripts.build_sft_dataset --split $(SPLIT) --recovery-share $(RECOVERY) \
+		$(if $(TOKENIZER),--tokenizer $(TOKENIZER),)
+
 # Part 5  — the failure taxonomy over runs collected before it existed. Free: reads the logs on
 # disk, calls no model. New runs carry their distribution in their own stats file already.
 taxonomy:
