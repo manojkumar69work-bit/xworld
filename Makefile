@@ -1,4 +1,4 @@
-.PHONY: install test world exemplars pilot collect dataset taxonomy tokenizer leaderboard \
+.PHONY: install test world exemplars pilot collect chunk summary dataset taxonomy tokenizer leaderboard \
         sft sft-cuda rl eval route bench clean
 
 install:
@@ -22,12 +22,50 @@ exemplars:
 PROVIDER ?= nvidia
 TEACHER  ?= nvidia/nemotron-3-ultra-550b-a55b
 SPLIT    ?= train
+# One file per teacher, appended across chunks. Named, not derived, because a chunked run has to
+# resume into the *same* file every time and a typo would silently start a second collection.
+OUT      ?= nvidia_550b_recheck_train.jsonl
 
 pilot:
 	python -m scripts.collect_teacher --provider $(PROVIDER) --model $(TEACHER) --split $(SPLIT) --pilot 50
 
 collect:
 	python -m scripts.collect_teacher --provider $(PROVIDER) --model $(TEACHER) --split $(SPLIT)
+
+# Part 2, chunked. `pilot_scope` is a strict prefix and resume keys on task ids, so a rising
+# CHUNK walks the split forward: `make chunk CHUNK=120` collects tasks 0-119, skipping whatever
+# an earlier chunk already landed. That is what lets a 5-6h collection run as several short ones
+# without a manifest, and what makes a laptop lid cost the episodes in flight and nothing else.
+#
+# CONCURRENCY is a wall-clock knob and not a yield knob (see collect_teacher's --concurrency),
+# so raising it does not make two chunks incomparable. But do not raise it off spare RPM:
+# measured 2026-09-08 on the 550B, NVIDIA limits requests *in flight* and not requests/minute,
+# so --rpm never engages before the 429s start: 20 workers sat at only ~19 RPM against a 40 RPM
+# ceiling and still lost 70 of 102 tasks to HTTP 429. The headroom the limiter reports is not
+# headroom.
+#
+# 10 is NOT a safe ceiling, though it looks like one once: it ran 20 tasks with zero 429s on a
+# fresh start and then lost 69 of 70 an hour later. 3 is the setting measured clean after the
+# storm. The cost of that safety is wall clock — ~192s/episode puts 600 tasks near 10.7h at 3
+# against ~6.4h at 5 — so raise it only against a fresh 429 count, never against spare RPM.
+#
+# Provider errors are free to retry: an errored task is left out of the output, so re-running the
+# same chunk picks it up. That is why a 429 storm costs wall clock and nothing else. Retries do
+# feed it, though — 5 attempts per task across 69 tasks keeps the limiter pinned.
+CHUNK ?=
+CONCURRENCY ?= 3
+RPM ?= 40
+
+chunk:
+	python -m scripts.collect_teacher --provider $(PROVIDER) --model $(TEACHER) --split $(SPLIT) \
+		$(if $(CHUNK),--pilot $(CHUNK),) --concurrency $(CONCURRENCY) --rpm $(RPM) \
+		--out data/trajectories/$(OUT)
+
+# The accumulated measurement across every chunk. Free: reads the JSONL, calls no model. The
+# per-chunk stats files each describe their own slice, so this is the only place the split-wide
+# verified rate and coverage are readable.
+summary:
+	python -m scripts.summarise_collected --file data/trajectories/$(OUT) --split $(SPLIT)
 
 # Part 2 / 4 — apply the filter and write the fit/val files the trainer opens. Free: reads the
 # trajectories on disk, calls no model, so re-run it after every collection pass and after every
