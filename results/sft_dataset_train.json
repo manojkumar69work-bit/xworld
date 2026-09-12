@@ -1,0 +1,72 @@
+{
+  "split": "train",
+  "tag": "train",
+  "task_seed": 1,
+  "world_seed": 1,
+  "step_slack": 2,
+  "recovery_share_cap": 0.175,
+  "val_frac_requested": 0.1,
+  "fit": 114,
+  "val": 7,
+  "val_frac_realized": 0.0579,
+  "shape_groups": 83,
+  "val_is_shape_disjoint": true,
+  "examples": 121,
+  "tasks_covered": 121,
+  "tasks_in_split": 600,
+  "coverage": 0.2017,
+  "episodes_read": 636,
+  "by_source_file": {
+    "groq_openai-gpt-oss-120b_train.jsonl": 10,
+    "nvidia_550b_recheck_train.jsonl": 68,
+    "nvidia_lightning_tcreq_train.jsonl": 20,
+    "nvidia_lightning_train.jsonl": 20,
+    "nvidia_nvidia-nemotron-3-ultra-550b-a55b_train.jsonl": 10,
+    "nvidia_nvidia-nemotron-3.5-lightning-30b-a3b_train.jsonl": 489,
+    "openai_gpt-4o-mini_train.jsonl": 19
+  },
+  "rejected": {
+    "unverified": 442,
+    "superseded": 30,
+    "flailed": 22,
+    "held_out_tool": 21,
+    "recovery_capped": 0
+  },
+  "repaired_formatting": 134,
+  "by_model": {
+    "openai/gpt-4o-mini": 5,
+    "nvidia:nvidia/nemotron-3.5-lightning-30b-a3b": 98,
+    "groq:openai/gpt-oss-120b": 3,
+    "nvidia:nvidia/nemotron-3-ultra-550b-a55b": 15
+  },
+  "by_family": {
+    "policy_write": 28,
+    "routing": 35,
+    "unanswerable": 3,
+    "lookup": 35,
+    "aggregate": 7,
+    "diagnosis": 13
+  },
+  "by_expected_steps": {
+    "3": 24,
+    "4": 26,
+    "5": 41,
+    "6": 26,
+    "7": 4
+  },
+  "mean_steps": 4.89,
+  "recovery": {
+    "kept": 13,
+    "available": 13,
+    "share": 0.1074,
+    "by_cause": {
+      "model": 8,
+      "environment": 5
+    }
+  },
+  "distinct_solutions": 84,
+  "distinct_prompts": 109,
+  "canonical_share": 0.2479,
+  "tools_in_training_prompt": 16,
+  "tools_in_collection_prompt": 19
+}
