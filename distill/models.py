@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -209,6 +210,44 @@ class ScriptedModel:
                                                       "arguments": json.dumps(args)}}]})
 
 
+class RateLimiter:
+    """A request budget shared across threads, because a provider's cap is per key not per thread.
+
+    NVIDIA NIM allows ~40 requests/minute across everything one API key does, so N concurrent
+    episodes cannot each pace themselves — they have to draw down one budget. Without this,
+    raising concurrency does not raise throughput: the extra requests arrive, earn 429s, and the
+    backoff in `_post` spends the time that concurrency was supposed to save.
+
+    Acquired around every POST *including retries*, since a retry spends the same quota as a first
+    attempt. A limiter that exempted them would back off into the very 429 it exists to avoid.
+
+    The lock covers the arithmetic only and the sleep happens outside it, so a thread waiting for
+    its slot does not hold the next thread's slot hostage. `rpm=None` disables it to one branch,
+    so the sequential path pays nothing for this existing.
+    """
+
+    def __init__(self, rpm: float | None = None):
+        self.rpm = rpm
+        self.interval = 60.0 / rpm if rpm else 0.0
+        self._lock = threading.Lock()
+        self._next = 0.0
+        self.waited = 0.0   # total seconds spent throttled, reported by the run
+        self.acquisitions = 0
+
+    def acquire(self) -> None:
+        with self._lock:
+            self.acquisitions += 1
+        if not self.interval:
+            return
+        with self._lock:
+            now = time.monotonic()
+            wait = max(0.0, self._next - now)
+            self._next = max(now, self._next) + self.interval
+            self.waited += wait
+        if wait:
+            time.sleep(wait)
+
+
 class ChatModel:
     """Chat completions over any OpenAI-compatible endpoint, with retries that suit a free tier.
 
@@ -220,7 +259,8 @@ class ChatModel:
 
     def __init__(self, model: str, api_key: str | None = None, *, provider: str = "openrouter",
                  temperature: float = 0.0, max_tokens: int = 1024, timeout: int = 180,
-                 max_retries: int = 5, tool_choice: str = "auto", extra_body: dict | None = None):
+                 max_retries: int = 5, tool_choice: str = "auto",
+                 extra_body: dict | None = None, limiter: RateLimiter | None = None):
         if provider not in PROVIDERS:
             raise ValueError(f"unknown provider {provider!r}; have {sorted(PROVIDERS)}")
         self.provider = PROVIDERS[provider]
@@ -240,6 +280,8 @@ class ChatModel:
         # on — nor for RL rollouts unless the same constraint is applied to the logprobs.
         self.tool_choice = tool_choice
         self.extra_body = extra_body or {}
+        # Shared, not owned: one limiter paces every thread using this key.
+        self.limiter = limiter or RateLimiter(None)
 
     def complete(self, messages, tools) -> Reply:
         body = {"model": self.model, "messages": messages, "tools": tools,
@@ -286,6 +328,7 @@ class ChatModel:
         delay = 2.0
         last = None
         for attempt in range(self.max_retries):
+            self.limiter.acquire()
             req = urllib.request.Request(
                 self.provider.url, data=payload,
                 headers={"Authorization": f"Bearer {self.api_key}",
