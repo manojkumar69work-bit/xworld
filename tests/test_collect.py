@@ -17,6 +17,7 @@ import json
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -27,6 +28,7 @@ from distill.models import (
     ChatModel,
     FatalProviderError,
     OpenRouterModel,
+    RateLimiter,
     Reply,
     ScriptedModel,
     ToolUseFailed,
@@ -35,6 +37,7 @@ from distill.models import (
 )
 from distill.trajectory import Trajectory
 from scripts.collect_teacher import (
+    WorldPool,
     already_done,
     collect_one,
     pilot_scope,
@@ -43,6 +46,7 @@ from scripts.collect_teacher import (
     slugify,
     summarise,
 )
+from xworld_env.verify import verify
 from xworld_env.world import World
 
 
@@ -459,8 +463,8 @@ def test_the_tool_use_classifier_never_raises_on_a_body_it_cannot_read(junk):
 
 
 def test_every_provider_is_reachable_and_distinctly_identified():
-    """Three endpoints, one wire format. The only thing allowed to differ is the Provider record."""
-    assert set(PROVIDERS) == {"openrouter", "nvidia", "groq"}
+    """Four endpoints, one wire format. The only thing allowed to differ is the Provider record."""
+    assert set(PROVIDERS) == {"openrouter", "nvidia", "groq", "cavoti"}
     for name, p in PROVIDERS.items():
         assert p.url.startswith("https://") and p.url.endswith("/chat/completions")
         assert p.env.endswith("_API_KEY")
@@ -479,10 +483,13 @@ def test_groq_sends_a_browser_agent():
 
 
 def test_providers_declare_whether_they_price_calls():
-    """`cost` is reported by OpenRouter and by neither of the others. Recording that silence as
-    $0.00 would turn "unpriced" into "free" in a cost extrapolation."""
+    """`cost` is reported by OpenRouter and by none of the others. Recording that silence as
+    $0.00 would turn "unpriced" into "free" in a cost extrapolation — and `cavoti` is the case
+    that makes the distinction bite, since its free tier really is $0 for the flash models and
+    really is 402 for everything else. "Unpriced" is still the honest label: the endpoint sends
+    no cost field, so there is nothing to record."""
     assert PROVIDERS["openrouter"].prices
-    assert not PROVIDERS["nvidia"].prices and not PROVIDERS["groq"].prices
+    assert not any(PROVIDERS[n].prices for n in ("nvidia", "groq", "cavoti"))
 
 
 def test_an_unpriced_run_reports_no_cost_rather_than_zero(tasks, world):
@@ -658,3 +665,147 @@ def test_the_summary_buckets_every_classified_episode(tasks, world):
     assert stats["failures"]["by_category"]["malformed_call"] == 1
     # Only non-zero categories survive into a run summary; the exhaustive form is the Part 5 report.
     assert all(v for v in stats["failures"]["by_category"].values())
+
+
+# ── running episodes in parallel ───────────────────────────────────────────────────────────────
+# Collection is the only wall-clock-bound phase of Part 2 that is not bound by the model: a
+# 600-task run against a 550B teacher is six hours sequential and about ninety minutes at the
+# provider's rate cap. These tests cover the two things parallelism can silently break — a shared
+# environment, and a rate budget that is per key rather than per thread.
+
+
+def _ok_response(text: str = "ok"):
+    """A minimal 200 from an OpenAI-compatible endpoint. `urlopen` is used as a context manager
+    and `io.BytesIO` already is one, so this needs no wrapper."""
+    return io.BytesIO(json.dumps(
+        {"choices": [{"message": {"role": "assistant", "content": text},
+                      "finish_reason": "stop"}],
+         "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).encode())
+
+
+def test_an_episode_loses_its_writes_when_another_resets_its_world(tasks):
+    """Why `WorldPool` hands out one World per thread, proven rather than described.
+
+    Interleaved deterministically instead of raced, so this is a regression test and not a flake.
+    The second `reset` is precisely what a second thread calling `collect_one` on the same World
+    would do, and it discards the audit trail the first episode is about to be judged on: the
+    writes really happened, the diff no longer shows them, and `state_ok` goes false on an episode
+    that was correct. Under threads that surfaces as an unreproducible yield drop, which is the
+    worst possible shape for a bug in a number this project reports.
+    """
+    writer = next(t for t in tasks if t.expected_writes)
+    shared = World(seed=T.DEFAULT_WORLD_SEED)
+    try:
+        clean = collect_one(writer, _canonical(writer), shared, max_steps=_steps(writer))
+        assert clean.verified(), "the canonical replay must pass before interference means anything"
+
+        shared.reset(seed=writer.world_seed, now=writer.now)
+        steps = [{"call": call, "result": shared.step(call)} for call in writer.solution]
+        shared.reset(seed=writer.world_seed, now=writer.now)          # the other thread arrives
+        steps.append({"call": {"name": "finish",
+                               "arguments": {"answer": T.render_gold(writer)}},
+                      "result": {"ok": True}})
+        spoiled = verify(writer, steps, shared.diff())
+    finally:
+        shared.close()
+
+    assert clean.channels["state_ok"]
+    assert not spoiled.state_ok, "a shared World must be detectably unsafe, or the pool is theatre"
+
+
+def test_concurrent_collection_matches_sequential(tasks):
+    """The invariant that makes `--concurrency` safe: same verdicts, any number of threads.
+
+    Determinism in this environment is per-episode — `reset(seed)` before every one — so the
+    result must not depend on how the episodes were distributed across workers. If this ever
+    fails, the parallel run's yield is not comparable to the sequential leaderboard and no
+    `--concurrency` number in a stats file means anything.
+    """
+    picked = tasks[:6]
+
+    sequential = {}
+    w = World(seed=T.DEFAULT_WORLD_SEED)
+    try:
+        for task in picked:
+            traj = collect_one(task, _canonical(task), w, max_steps=_steps(task))
+            sequential[task.task_id] = (traj.channels, traj.n_steps)
+    finally:
+        w.close()
+
+    worlds = WorldPool(T.DEFAULT_WORLD_SEED)
+    try:
+        def one(task):
+            traj = collect_one(task, _canonical(task), worlds.get(), max_steps=_steps(task))
+            return task.task_id, (traj.channels, traj.n_steps)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            concurrent = dict(pool.map(one, picked))
+    finally:
+        worlds.close()
+
+    assert concurrent == sequential
+    assert all(ch["answer_ok"] for ch, _ in sequential.values()), "canonical replay must verify"
+
+
+def test_the_world_pool_builds_one_world_per_thread(tasks):
+    """Not one per episode. A World is a seeded database; rebuilding it 600 times would spend on
+    setup what the concurrency saves, and the pool exists to make that reuse explicit."""
+    worlds = WorldPool(T.DEFAULT_WORLD_SEED)
+    try:
+        def one(task):
+            return collect_one(task, _canonical(task), worlds.get(), max_steps=_steps(task))
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(one, tasks[:9]))
+        assert 1 <= len(worlds) <= 3, f"9 episodes on 3 threads built {len(worlds)} worlds"
+    finally:
+        worlds.close()
+    assert len(worlds) == 0, "close() must release every World it handed out"
+
+
+def test_the_limiter_paces_the_key_not_the_thread():
+    """A provider's cap is per API key, so eight workers share one budget.
+
+    Paced at 600/min the interval is 100ms; six acquisitions across four threads therefore cannot
+    finish in under half a second however they are distributed. The whole point is that raising
+    concurrency past the cap buys nothing, so a limiter that reset per thread would be no limiter.
+    """
+    limiter = RateLimiter(rpm=600)
+    start = time.monotonic()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda _: limiter.acquire(), range(6)))
+    elapsed = time.monotonic() - start
+
+    assert elapsed >= 0.5, f"6 requests at 600/min took {elapsed:.3f}s — the cap was not shared"
+    assert limiter.waited > 0
+
+
+def test_an_unset_limiter_costs_nothing():
+    """`--rpm` unset must leave the sequential path exactly as it was, including not sleeping."""
+    limiter = RateLimiter(None)
+    start = time.monotonic()
+    for _ in range(1000):
+        limiter.acquire()
+    assert time.monotonic() - start < 0.05
+    assert limiter.waited == 0.0
+
+
+def test_a_retry_spends_the_same_budget_as_a_first_attempt(monkeypatch):
+    """Retries are requests. A limiter that exempted them would pace the run into the 429s it
+    exists to avoid — the backoff and the rate cap would be fighting each other."""
+    limiter = RateLimiter(rpm=6000)
+    calls = {"n": 0}
+
+    def _boom(*_a, **_k):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise urllib.error.HTTPError("u", 503, "unavailable", {}, io.BytesIO(b"{}"))
+        return _ok_response()
+
+    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+    model = ChatModel("m", api_key="k", provider="groq", limiter=limiter)
+    model.complete([{"role": "user", "content": "hi"}], [])
+
+    assert calls["n"] == 3
+    assert limiter.acquisitions == 3, "one acquisition per HTTP attempt, retries included"
