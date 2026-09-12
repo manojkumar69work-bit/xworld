@@ -66,6 +66,25 @@ PROVIDERS = {
                  "NVIDIA_API_KEY", prices=False),
         Provider("groq", "https://api.groq.com/openai/v1/chat/completions",
                  "GROQ_API_KEY", {"User-Agent": BROWSER_UA}, prices=False),
+        # An OpenAI-compatible aggregator. Measured 2026-09-11, and the measurement is the whole
+        # reason this comment exists: only the *flash* tiers answer on a zero-balance key —
+        # `qwen3.8-flash` and `glm-5.3-flash` both return a well-formed tool call. Everything
+        # above them (`glm-5.3`, `qwen3.8-max`, `qwen3.7-max`, `deepseek-v4-pro`, `kimi-k3`)
+        # returns HTTP 402 with `available_balance_usd: 0.000000`. 402 is in FATAL_HTTP, so a run
+        # pointed at a paid model here stops on task 1 rather than writing 600 identical errors.
+        #
+        # Two further limits worth knowing before pointing a run at it:
+        #   - `tool_choice: "required"` is refused by qwen3.8-flash with a 400 ("does not support
+        #     being set to required or object in thinking mode"). Collection may pass `required`;
+        #     evaluation may not (see eval/run_eval.py), so this provider suits the Part 3
+        #     leaderboard and eval paths and needs `--tool-choice auto` for collection.
+        #   - It reports no cost, like NIM and Groq, hence prices=False. It is also a relay rather
+        #     than the model's own vendor, so `served_as` in the response is the only claim about
+        #     what answered and it cannot be verified from here. That is exactly why `name` carries
+        #     the provider: a `cavoti:qwen3.8-flash` row never silently merges with a Qwen run
+        #     collected anywhere else.
+        Provider("cavoti", "https://cavoti.com/v1/chat/completions",
+                 "CAVOTI_API_KEY", prices=False),
     )
 }
 
