@@ -41,10 +41,19 @@ _TABLES = tuple(line.split()[2] for line in SCHEMA.strip().splitlines()
 class World:
     """The environment interface. Keep this surface stable — it is the released artifact."""
 
-    def __init__(self, seed: int, now: str = FROZEN_NOW):
+    def __init__(self, seed: int, now: str = FROZEN_NOW, *, cross_thread: bool = False):
+        """`cross_thread` lets one World be built, used and closed on different threads.
+
+        Off by default on purpose: SQLite's own thread check is a real safety net against two
+        episodes sharing an environment, which would make both their verdicts fiction. It is
+        opted into only by `WorldPool`, which replaces the check with a stronger guarantee —
+        exactly one World per worker, never handed to a second thread — and is tested for it.
+        Nothing else in the tree should pass it.
+        """
         self.seed = seed
         self.now = now
-        self.conn = _connect()
+        self._cross_thread = cross_thread
+        self.conn = _connect(cross_thread)
         build(self.conn, seed)
         self._snapshot = _take(self.conn)
         self._ctx = Ctx(conn=self.conn, now=now)
@@ -66,7 +75,7 @@ class World:
         if seed is not None and seed != self.seed:
             self.seed = seed
             self.conn.close()
-            self.conn = _connect()
+            self.conn = _connect(self._cross_thread)
             build(self.conn, seed)
             self._snapshot = _take(self.conn)
         else:
@@ -163,9 +172,9 @@ class World:
 # `serialize`/`deserialize` is a memcpy of the page image and is the fast path. It needs Python
 # 3.11+, and pyproject promises 3.10, so the backup API is kept as a fallback — same semantics,
 # roughly an order of magnitude slower, still far inside the >200 episodes/sec target.
-def _connect():
+def _connect(cross_thread: bool = False):
     import sqlite3
-    conn = sqlite3.connect(":memory:")
+    conn = sqlite3.connect(":memory:", check_same_thread=not cross_thread)
     conn.execute("PRAGMA journal_mode = MEMORY")
     conn.execute("PRAGMA synchronous = OFF")   # no disk involved; durability is meaningless here
     return conn
