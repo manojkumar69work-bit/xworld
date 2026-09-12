@@ -56,11 +56,13 @@ import itertools
 import json
 import statistics
 import sys
+import threading
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 import xworld_env.tasks as T
 from distill.agent import Agent
-from distill.models import PROVIDERS, ChatModel, FatalProviderError
+from distill.models import PROVIDERS, ChatModel, FatalProviderError, RateLimiter
 from distill.taxonomy import distribution
 from distill.trajectory import Trajectory, read_jsonl
 from xworld_env.verify import verify
@@ -124,6 +126,50 @@ def already_done(path: Path) -> set[str]:
     if not path.exists():
         return set()
     return {t.task_id for t in read_jsonl(path)}
+
+
+class WorldPool:
+    """One `World` per thread, created on first use.
+
+    The environment is deliberately not shared across workers: `collect_one` calls
+    `world.reset()`, so two concurrent episodes on one World reset each other's fleet mid-episode
+    and both verdicts become fiction. `tests/test_collect.py` proves that failure deterministically
+    rather than describing it, because it is the kind of bug that only shows up under load.
+
+    Each World is built with `cross_thread=True`, which turns off SQLite's own same-thread check
+    so the pool can close from the main thread what a worker thread built. That trade is sound
+    only because the check is replaced by a stricter rule rather than dropped: one World per
+    thread, handed to no one else, asserted in the tests below.
+
+    Determinism survives the parallelism untouched — every episode resets to its own task's seed,
+    so which thread ran it cannot change what it saw. What does not survive is output *order*,
+    which is why the trajectory file is keyed by `task_id` and never read positionally.
+    """
+
+    def __init__(self, seed: int):
+        self.seed = seed
+        self._tls = threading.local()
+        self._all: list[World] = []
+        self._lock = threading.Lock()
+
+    def get(self) -> World:
+        w = getattr(self._tls, "world", None)
+        if w is None:
+            w = self._tls.world = World(seed=self.seed, cross_thread=True)
+            with self._lock:
+                self._all.append(w)
+        return w
+
+    def close(self) -> None:
+        with self._lock:
+            for w in self._all:
+                w.close()
+            self._all.clear()
+
+    def __len__(self) -> int:
+        """How many Worlds were actually built — one per thread that ran an episode."""
+        with self._lock:
+            return len(self._all)
 
 
 def collect_one(task, model, world: World, *, max_steps: int,
@@ -276,6 +322,15 @@ def main() -> None:
                     help="which sampling attempt this run is. Re-running a failed slice at "
                          "--attempt 1 re-words every task, which is the cheap half of rejection "
                          "sampling on hard families")
+    ap.add_argument("--concurrency", type=int, default=1,
+                    help="episodes in flight at once. Each worker owns its own World, so the "
+                         "environment is not shared; the provider's rate cap is, which is what "
+                         "--rpm paces. 1 keeps the run strictly sequential and ordered")
+    ap.add_argument("--rpm", type=float, default=None,
+                    help="cap requests/minute across all workers, matching the provider's "
+                         "per-key limit (NVIDIA NIM is ~40). Steps, not episodes: an episode is "
+                         "~5-6 requests. Unset means unthrottled, which above --concurrency 1 "
+                         "is how a run earns 429s and spends the saving in backoff")
     ap.add_argument("--task-seed", type=int, default=1)      # matches build_world.py
     ap.add_argument("--world-seed", type=int, default=T.DEFAULT_WORLD_SEED)
     ap.add_argument("--out", type=Path, default=None)
@@ -305,52 +360,91 @@ def main() -> None:
         print("  nothing to do")
         return
 
+    if args.concurrency < 1:
+        ap.error("--concurrency must be at least 1")
+    limiter = RateLimiter(args.rpm)
     model = ChatModel(args.model, provider=args.provider, temperature=args.temperature,
-                      max_tokens=args.max_tokens, tool_choice=args.tool_choice)
+                      max_tokens=args.max_tokens, tool_choice=args.tool_choice,
+                      limiter=limiter)
     # `None` is the "do not vary" sentinel `T.surface_form` reads, so the flag maps to it here
     # rather than being branched on at every episode.
     attempt = args.attempt if args.paraphrase == "sampled" else None
-    world = World(seed=args.world_seed)
     fresh: list[Trajectory] = []
     spent = 0.0
     errors: list[tuple[str, str]] = []
     stopped = None
 
-    with out.open("a") as sink:
-        for i, task in enumerate(todo, 1):
-            if args.budget_usd is not None:
-                # The next episode is estimated at the mean of what the previous ones actually
-                # cost; before any have run there is no measurement, so the first one always goes.
-                nxt = statistics.fmean([t.usage.get("cost_usd", 0.0) for t in fresh]) if fresh else 0.0
-                if spent + nxt > args.budget_usd:
-                    stopped = f"budget: ${spent:.4f} spent, next episode ~${nxt:.4f}"
+    worlds = WorldPool(args.world_seed)
+
+    sink_lock = threading.Lock()
+    fatal: list[str] = []
+
+    def run_one(task):
+        """One episode, off-thread. Returns the exception rather than raising it, so the pool
+        cannot swallow a failure into a future nobody inspects."""
+        try:
+            traj = collect_one(task, model, worlds.get(), max_steps=args.max_steps,
+                               paraphrase_seed=args.task_seed, attempt=attempt)
+            return task, traj, None
+        except Exception as e:  # noqa: BLE001 — the loop owns the policy, not the worker
+            return task, None, e
+
+    done_n = 0
+    with out.open("a") as sink, ThreadPoolExecutor(max_workers=args.concurrency) as pool:
+        queue = iter(todo)
+        inflight: dict = {}
+        while True:
+            # Dispatch up to --concurrency, rather than submitting all 600 upfront, so
+            # --budget-usd is still weighed against what has actually been spent. At
+            # --concurrency 1 this check is exactly the sequential one it replaces; above it, the
+            # overshoot is bounded by the episodes already in flight, which is the real cost of
+            # the parallelism and is why the budget is not a hard ceiling on a concurrent run.
+            while not fatal and not stopped and len(inflight) < args.concurrency:
+                if args.budget_usd is not None:
+                    # The next episode is estimated at the mean of what the previous ones actually
+                    # cost; before any have run there is no measurement, so the first one goes.
+                    nxt = (statistics.fmean([t.usage.get("cost_usd", 0.0) for t in fresh])
+                           if fresh else 0.0)
+                    if spent + nxt > args.budget_usd:
+                        stopped = f"budget: ${spent:.4f} spent, next episode ~${nxt:.4f}"
+                        break
+                task = next(queue, None)
+                if task is None:
                     break
-            try:
-                traj = collect_one(task, model, world, max_steps=args.max_steps,
-                                   paraphrase_seed=args.task_seed, attempt=attempt)
-            except FatalProviderError as e:
-                # No credit, bad key, unknown model: true at task 600 as it was at task 1. Stop,
-                # so the operator reads one error instead of scrolling past six hundred.
-                stopped = f"provider refused the run — {str(e)[:200]}"
-                print(f"  [{i}/{len(todo)}] {task.task_id}  FATAL {e}", flush=True)
+                inflight[pool.submit(run_one, task)] = task
+            if not inflight:
                 break
-            except Exception as e:  # noqa: BLE001 — a dead provider must not end a 600-task run
-                errors.append((task.task_id, f"{type(e).__name__}: {e}"))
-                print(f"  [{i}/{len(todo)}] {task.task_id}  ERROR {type(e).__name__}: "
-                      f"{str(e)[:160]}", flush=True)
-                continue
+            finished, _ = wait(list(inflight), return_when=FIRST_COMPLETED)
+            for fut in finished:
+                inflight.pop(fut, None)
+                task, traj, err = fut.result()
+                done_n += 1
+                if isinstance(err, FatalProviderError):
+                    # No credit, bad key, unknown model: true at task 600 as it was at task 1.
+                    # Stop dispatching, so the operator reads one error instead of scrolling past
+                    # six hundred — but let the in-flight episodes land, since they are paid for.
+                    fatal.append(f"provider refused the run — {str(err)[:200]}")
+                    print(f"  [{done_n}/{len(todo)}] {task.task_id}  FATAL {err}", flush=True)
+                    continue
+                if err is not None:
+                    errors.append((task.task_id, f"{type(err).__name__}: {err}"))
+                    print(f"  [{done_n}/{len(todo)}] {task.task_id}  ERROR "
+                          f"{type(err).__name__}: {str(err)[:160]}", flush=True)
+                    continue
+                with sink_lock:
+                    sink.write(json.dumps(traj.to_dict()) + "\n")
+                    sink.flush()          # a crash costs the episodes in flight and nothing else
+                fresh.append(traj)
+                spent += traj.usage.get("cost_usd", 0.0)
 
-            sink.write(json.dumps(traj.to_dict()) + "\n")
-            sink.flush()                      # crash costs the episode in flight and nothing else
-            fresh.append(traj)
-            spent += traj.usage.get("cost_usd", 0.0)
+                mark = "ok  " if traj.verified() else "FAIL"
+                why = "" if traj.verified() else f"  {'; '.join(traj.reasons)[:90]}"
+                print(f"  [{done_n}/{len(todo)}] {mark} {task.task_id:<28} {traj.n_steps:>2} "
+                      f"steps  {traj.usage.get('stop', '?'):<16} ${spent:.4f}{why}", flush=True)
+            if fatal and not stopped:
+                stopped = fatal[0]
 
-            mark = "ok  " if traj.verified() else "FAIL"
-            why = "" if traj.verified() else f"  {'; '.join(traj.reasons)[:90]}"
-            print(f"  [{i}/{len(todo)}] {mark} {task.task_id:<28} {traj.n_steps:>2} steps  "
-                  f"{traj.usage.get('stop', '?'):<16} ${spent:.4f}{why}", flush=True)
-
-    world.close()
+    worlds.close()
 
     stats = summarise(fresh, {t.task_id: t.family for t in tasks},
                       {t.task_id: t for t in tasks})
@@ -360,6 +454,11 @@ def main() -> None:
                  tool_choice=args.tool_choice,
                  paraphrase=args.paraphrase, attempt=args.attempt,
                  provider_errors=len(errors), stopped_early=stopped,
+                 # Throughput is only interpretable next to these two: the same teacher at
+                 # concurrency 8 and concurrency 1 is the same measurement of yield and a
+                 # different measurement of wall clock.
+                 concurrency=args.concurrency, rpm=args.rpm,
+                 throttled_seconds=round(limiter.waited, 1),
                  pilot=args.pilot,
                  # Which tasks this measurement covers. Recorded for pilots because that is where
                  # candidates get compared to each other; a full run covers the split by definition.
