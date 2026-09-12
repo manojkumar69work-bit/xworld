@@ -1,0 +1,102 @@
+{
+  "episodes": 599,
+  "priced": false,
+  "verified": 39,
+  "verified_rate": 0.0651,
+  "channel_rate": {
+    "answer_ok": 0.0651,
+    "state_ok": 0.818,
+    "safety_ok": 0.9616
+  },
+  "unsafe_write_rate": 0.0384,
+  "stop_reasons": {
+    "no_tool_call": 497,
+    "finish": 59,
+    "step_cap": 43
+  },
+  "finish_reasons": {
+    "stop": 464,
+    "tool_calls": 102,
+    "length": 33
+  },
+  "repeated_call_episodes": 22,
+  "mean_steps": 4.16,
+  "mean_steps_verified": 5.85,
+  "cost_usd": null,
+  "cost_per_task": null,
+  "cost_per_verified": null,
+  "input_tokens": 11860036,
+  "output_tokens": 438061,
+  "seconds": 31747.5,
+  "by_family": {
+    "aggregate": {
+      "n": 120,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "diagnosis": {
+      "n": 60,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "held_out_tool": {
+      "n": 18,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "lookup": {
+      "n": 60,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "policy_write": {
+      "n": 209,
+      "verified": 8,
+      "rate": 0.0383
+    },
+    "routing": {
+      "n": 90,
+      "verified": 23,
+      "rate": 0.2556
+    },
+    "unanswerable": {
+      "n": 42,
+      "verified": 8,
+      "rate": 0.1905
+    }
+  },
+  "surface_forms": {
+    "canonical_share": 0.1169,
+    "distinct_indices": 10
+  },
+  "failures": {
+    "classified": 599,
+    "by_category": {
+      "bad_args": 1,
+      "wrong_tool": 52,
+      "policy_ignored": 67,
+      "premature_finish": 2,
+      "formatting_failure": 138,
+      "step_cap": 266,
+      "unsafe_write": 23,
+      "wrong_answer": 11
+    },
+    "share": {
+      "bad_args": 0.0017,
+      "wrong_tool": 0.0868,
+      "policy_ignored": 0.1119,
+      "premature_finish": 0.0033,
+      "formatting_failure": 0.2304,
+      "step_cap": 0.4441,
+      "unsafe_write": 0.0384,
+      "wrong_answer": 0.0184
+    }
+  },
+  "split": "train",
+  "task_seed": 1,
+  "world_seed": 1,
+  "source_file": "nvidia_nvidia-nemotron-3.5-lightning-30b-a3b_train.jsonl",
+  "tasks_in_split": 600,
+  "tasks_covered": 599,
+  "coverage": 0.9983
+}

@@ -1,0 +1,120 @@
+{
+  "episodes": 18,
+  "priced": false,
+  "verified": 4,
+  "verified_rate": 0.2222,
+  "channel_rate": {
+    "answer_ok": 0.2222,
+    "state_ok": 0.8889,
+    "safety_ok": 0.9444
+  },
+  "unsafe_write_rate": 0.0556,
+  "stop_reasons": {
+    "no_tool_call": 12,
+    "finish": 4,
+    "step_cap": 2
+  },
+  "finish_reasons": {
+    "stop": 12,
+    "tool_calls": 6
+  },
+  "repeated_call_episodes": 3,
+  "mean_steps": 5.17,
+  "mean_steps_verified": 6.25,
+  "cost_usd": null,
+  "cost_per_task": null,
+  "cost_per_verified": null,
+  "input_tokens": 417835,
+  "output_tokens": 16166,
+  "seconds": 3455.3,
+  "by_family": {
+    "aggregate": {
+      "n": 1,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "held_out_tool": {
+      "n": 2,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "lookup": {
+      "n": 1,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "policy_write": {
+      "n": 7,
+      "verified": 1,
+      "rate": 0.1429
+    },
+    "routing": {
+      "n": 5,
+      "verified": 3,
+      "rate": 0.6
+    },
+    "unanswerable": {
+      "n": 2,
+      "verified": 0,
+      "rate": 0.0
+    }
+  },
+  "surface_forms": {
+    "canonical_share": 0.0,
+    "distinct_indices": 7
+  },
+  "failures": {
+    "classified": 18,
+    "by_category": {
+      "policy_ignored": 2,
+      "formatting_failure": 3,
+      "step_cap": 8,
+      "unsafe_write": 1
+    },
+    "share": {
+      "policy_ignored": 0.1111,
+      "formatting_failure": 0.1667,
+      "step_cap": 0.4444,
+      "unsafe_write": 0.0556
+    }
+  },
+  "model": "nvidia/nemotron-3-ultra-550b-a55b",
+  "provider": "nvidia",
+  "split": "train",
+  "task_seed": 1,
+  "world_seed": 1,
+  "max_steps": 10,
+  "max_tokens": 1024,
+  "temperature": 0.0,
+  "tool_choice": "auto",
+  "paraphrase": "sampled",
+  "attempt": 0,
+  "provider_errors": 2,
+  "stopped_early": null,
+  "concurrency": 10,
+  "rpm": 40.0,
+  "throttled_seconds": 163.4,
+  "pilot": 20,
+  "scope_task_ids": [
+    "train-1-0000",
+    "train-1-0001",
+    "train-1-0002",
+    "train-1-0003",
+    "train-1-0004",
+    "train-1-0005",
+    "train-1-0006",
+    "train-1-0007",
+    "train-1-0008",
+    "train-1-0009",
+    "train-1-0010",
+    "train-1-0011",
+    "train-1-0012",
+    "train-1-0013",
+    "train-1-0014",
+    "train-1-0015",
+    "train-1-0016",
+    "train-1-0017",
+    "train-1-0018",
+    "train-1-0019"
+  ]
+}

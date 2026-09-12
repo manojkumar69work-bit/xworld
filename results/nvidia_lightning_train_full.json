@@ -1,0 +1,89 @@
+{
+  "episodes": 20,
+  "priced": false,
+  "verified": 2,
+  "verified_rate": 0.1,
+  "channel_rate": {
+    "answer_ok": 0.1,
+    "state_ok": 0.9,
+    "safety_ok": 1.0
+  },
+  "unsafe_write_rate": 0.0,
+  "stop_reasons": {
+    "no_tool_call": 15,
+    "finish": 2,
+    "step_cap": 3
+  },
+  "finish_reasons": {
+    "stop": 13,
+    "tool_calls": 5,
+    "length": 2
+  },
+  "repeated_call_episodes": 2,
+  "mean_steps": 4.75,
+  "mean_steps_verified": 5.0,
+  "cost_usd": null,
+  "cost_per_task": null,
+  "cost_per_verified": null,
+  "input_tokens": 430804,
+  "output_tokens": 16937,
+  "seconds": 952.7,
+  "by_family": {
+    "aggregate": {
+      "n": 1,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "held_out_tool": {
+      "n": 2,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "lookup": {
+      "n": 1,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "policy_write": {
+      "n": 8,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "routing": {
+      "n": 6,
+      "verified": 2,
+      "rate": 0.3333
+    },
+    "unanswerable": {
+      "n": 2,
+      "verified": 0,
+      "rate": 0.0
+    }
+  },
+  "surface_forms": {
+    "canonical_share": 0.0,
+    "distinct_indices": 7
+  },
+  "failures": {
+    "classified": 20,
+    "by_category": {
+      "wrong_tool": 1,
+      "policy_ignored": 4,
+      "formatting_failure": 5,
+      "step_cap": 8
+    },
+    "share": {
+      "wrong_tool": 0.05,
+      "policy_ignored": 0.2,
+      "formatting_failure": 0.25,
+      "step_cap": 0.4
+    }
+  },
+  "split": "train",
+  "task_seed": 1,
+  "world_seed": 1,
+  "source_file": "nvidia_lightning_train.jsonl",
+  "tasks_in_split": 600,
+  "tasks_covered": 20,
+  "coverage": 0.0333
+}
