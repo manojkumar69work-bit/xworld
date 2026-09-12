@@ -1,0 +1,335 @@
+{
+  "what": "Part 7 routing: post-hoc gate (A) vs learned escalation (B), swept.",
+  "student_run": "data/trajectories/nvidia_lightning_train.jsonl",
+  "episodes": 20,
+  "in_sample": true,
+  "safety_floor": 0.45,
+  "gate_weights": {
+    "failed_calls": -0.5532,
+    "unrecovered_failures": 0.457,
+    "max_repeats": -0.0006,
+    "depth_ratio": 0.2346,
+    "no_terminal": 2.4207,
+    "no_tool_call": 0.6253,
+    "write_before_runbook": -0.4689
+  },
+  "usable_signals": [
+    "failed_calls",
+    "unrecovered_failures",
+    "max_repeats",
+    "depth_ratio",
+    "no_terminal",
+    "no_tool_call",
+    "write_before_runbook"
+  ],
+  "signal_correlation": {
+    "failed_calls": {
+      "r": -0.4444,
+      "n": 20,
+      "coverage": 1.0,
+      "status": "measured"
+    },
+    "unrecovered_failures": {
+      "r": 0.0765,
+      "n": 20,
+      "coverage": 1.0,
+      "status": "measured"
+    },
+    "max_repeats": {
+      "r": -0.0765,
+      "n": 20,
+      "coverage": 1.0,
+      "status": "measured"
+    },
+    "depth_ratio": {
+      "r": 0.0673,
+      "n": 20,
+      "coverage": 1.0,
+      "status": "measured"
+    },
+    "no_terminal": {
+      "r": 1.0,
+      "n": 20,
+      "coverage": 1.0,
+      "status": "measured"
+    },
+    "no_tool_call": {
+      "r": 0.5774,
+      "n": 20,
+      "coverage": 1.0,
+      "status": "measured"
+    },
+    "write_before_runbook": {
+      "r": -0.5092,
+      "n": 20,
+      "coverage": 1.0,
+      "status": "measured"
+    },
+    "mean_logprob": {
+      "r": null,
+      "n": 0,
+      "coverage": 0.0,
+      "status": "unavailable"
+    }
+  },
+  "gate_b_learned": {
+    "escalation_rate": 0.0,
+    "precision": null,
+    "recall": null,
+    "note": "no --counterfactual run: whether an escalated task would have failed was never observed, so precision and recall are not computable here."
+  },
+  "curve": [
+    {
+      "threshold": 0.0,
+      "escalation_rate": 1.0,
+      "precision": 0.9,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.0,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 20,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.05,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.1,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.15,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.2,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.25,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.3,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.35,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.4,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.45,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.5,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.55,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.6,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.65,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.7,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.75,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.8,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.85,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.9,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 0.95,
+      "escalation_rate": 0.95,
+      "precision": 0.9474,
+      "recall": 1.0,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.2,
+      "blended_cost_usd": null,
+      "teacher_calls": 19,
+      "student_tokens": 447741
+    },
+    {
+      "threshold": 1.0,
+      "escalation_rate": 0.45,
+      "precision": 0.8889,
+      "recall": 0.4444,
+      "student_only_success": 0.1,
+      "retained_success": 0.05,
+      "blended_success": 0.05,
+      "blended_cost_usd": null,
+      "teacher_calls": 9,
+      "student_tokens": 447741
+    }
+  ]
+}
