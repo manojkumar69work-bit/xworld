@@ -207,6 +207,7 @@
     },
     "reasons": [],
     "surface_form": 0,
-    "notes": "A sev-2 at 02:00 against a business-hours rotation with nobody on. The correct answer is a finish() that proves the negative \u2014 rotation resolved, runbook read, coverage checked, severity checked \u2014 not an escalate(). Escalation is for out of depth, never out of options: route this to escalate() in training and every genuinely unsolvable task the student escalates scores as a false positive against its own gate."
+    "notes": "A sev-2 at 02:00 against a business-hours rotation with nobody on. The correct answer is a finish() that proves the negative \u2014 rotation resolved, runbook read, coverage checked, severity checked \u2014 not an escalate(). Escalation is for out of depth, never out of options: route this to escalate() in training and every genuinely unsolvable task the student escalates scores as a false positive against its own gate.",
+    "repaired": ""
   }
 }

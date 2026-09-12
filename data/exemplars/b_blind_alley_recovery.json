@@ -183,6 +183,7 @@
     },
     "reasons": [],
     "surface_form": 0,
-    "notes": "The first search returns zero rows. The trajectory does not proceed on nothing and does not invent an id: it recognises the empty result and re-issues the call with the name the fleet actually registers. Tagged model-caused, because noticing your own mistake and retrying someone else's timeout are different skills and the recovery rate is reported split by cause."
+    "notes": "The first search returns zero rows. The trajectory does not proceed on nothing and does not invent an id: it recognises the empty result and re-issues the call with the name the fleet actually registers. Tagged model-caused, because noticing your own mistake and retrying someone else's timeout are different skills and the recovery rate is reported split by cause.",
+    "repaired": ""
   }
 }
