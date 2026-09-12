@@ -106,9 +106,18 @@ rl:
 eval:
 	python -m eval.run_eval --split test_frozen
 
-# Part 7  — routing / escalation sweep
+# Part 7  — routing / escalation sweep. Free: replays trajectories already on disk, calls no
+# model. STUDENT is required; TEACHER is what turns blended success from null into a measurement,
+# and FIT_ON is what makes the curve out-of-sample — without it every row is marked in_sample and
+# the gate is being graded on the episodes it was fitted to.
+STUDENT ?=
+TEACHER_RUN ?= data/trajectories/$(OUT)
+FIT_ON ?=
+
 route:
-	python -m distill.router --sweep
+	@test -n "$(STUDENT)" || (echo "set STUDENT=<student run jsonl>; see distill/router.py" && false)
+	python -m distill.router --sweep --student $(STUDENT) --split $(SPLIT) \
+		$(if $(TEACHER_RUN),--teacher $(TEACHER_RUN),) $(if $(FIT_ON),--fit-on $(FIT_ON),)
 
 # Part 8  — vLLM serving benchmark (rented GPU only)
 bench:
