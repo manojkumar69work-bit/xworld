@@ -32,6 +32,12 @@ distill = [
   "transformers>=4.44",
   "jinja2",              # apply_chat_template renders the model's own Jinja template
 ]
+# Local SFT on Apple silicon. Separate from `distill` because `distill` must stay installable
+# without a training stack — the tokenizer bench in Part 3 needs transformers and no GPU, and the
+# CUDA half of Part 4 runs on a rented box with torch/peft/trl instead of these.
+mlx = [
+  "mlx-lm>=0.31",        # LoRA over 4-bit quantized weights, Metal-native
+]
 dev = ["pytest", "ruff"]
 
 [project.urls]
