@@ -36,3 +36,8 @@ results/live/
 # Collected teacher episodes: append-only, rewritten across resumes, ~10KB/episode. The finished
 # dataset is worth publishing; a pilot mid-collection is not worth a commit per run.
 data/trajectories/
+
+# The filtered SFT dataset. Regenerable from the trajectories by `make dataset` in seconds, and
+# the filter is a setting that changes — a committed copy is a copy someone trains on after the
+# filter has moved. results/sft_dataset_*.json records what each build contained.
+data/sft/
