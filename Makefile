@@ -84,7 +84,7 @@ taxonomy:
 
 # Part 3  — zero-shot leaderboard across candidate base models.
 # `tokenizer` is the half that runs today: local, free, tokenizer files only, no weights and no
-# API. `leaderboard` adds the zero-shot half and needs eval/run_eval.py, still a stub.
+# API. `leaderboard` adds the zero-shot half, which calls models and therefore costs wall clock.
 tokenizer:
 	python -m scripts.tokenizer_bench
 
