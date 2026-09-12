@@ -126,7 +126,7 @@ class _Episode:
 
         self.terminal = _terminal(self.steps)
         self.answer = _finish_answer(self.steps)
-        self.prose = _last_prose(self.messages)
+        self.prose = last_prose(self.messages)
         self.solution_tools = {c.get("name") for c in (task.solution or [])
                               if c.get("name") not in TERMINAL_TOOLS}
 
@@ -171,7 +171,7 @@ def _finish_answer(steps) -> str | None:
     return None
 
 
-def _last_prose(messages) -> str:
+def last_prose(messages) -> str:
     """The model's final assistant text, which is where a `no_tool_call` episode's answer went.
 
     Read off `messages` rather than `steps` because prose is not a step — the agent loop ends the
