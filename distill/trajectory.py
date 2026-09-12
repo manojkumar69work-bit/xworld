@@ -61,6 +61,12 @@ class Trajectory:
 
     # Why this record exists, for the ones a human hand-checked. Free text, never parsed.
     notes: str = ""
+    # Empty for everything a model actually emitted. Set to a reason string when the trajectory
+    # was normalised after collection — currently only "formatting", for prose lifted into the
+    # `finish()` the teacher forgot to call. Rides into the dataset and the stats so these
+    # episodes can be subtracted: an unlabelled repair turns the yield number into a claim about
+    # the teacher that is not true of the teacher. See `scripts/build_sft_dataset.py`.
+    repaired: str = ""
 
     # ── derived, never stored ────────────────────────────────────────────────────────────────
     @property
