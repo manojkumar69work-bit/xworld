@@ -86,6 +86,28 @@ PROVIDERS = {
         #     collected anywhere else.
         Provider("cavoti", "https://cavoti.com/v1/chat/completions",
                  "CAVOTI_API_KEY", prices=False),
+        # A second aggregator, same shape as cavoti and running the open-source `new-api` gateway
+        # (its errors carry `"type": "new_api_error"`). The apex 301s; `www` is the API host.
+        # Collected here after cavoti's free tier closed mid-split, so this is the live teacher.
+        #
+        # Measured 2026-09-14 on `deepseek-v4-flash`, 40 tasks at `--concurrency 3 --rpm 20`:
+        # 25.0% verified, **zero provider errors**, 20.1h serial (~6.7h at 3). It sat the same
+        # `train-1-0000..0039` prefix as cavoti's glm-5.3-flash (29.6%, but 13 of 40 lost to 429s),
+        # so the two are comparable and this one is slower but reliable.
+        #
+        # Two things that will mislead you here, both measured the hard way:
+        #   - `--max-tokens 1024` starves it. It is a thinking model: at 1024 a quarter of episodes
+        #     stopped on `no_tool_call` with `finish_reason: "length"` — cut off mid-generation, not
+        #     answering in prose. At 4096 truncation disappears and one episode spent 9,503 output
+        #     tokens. Check `finish_reason` before reading any `no_tool_call` rate as a refusal.
+        #   - A pilot of 8 read 50% verified; 40 tasks read 25%. Do not quote a small pilot.
+        #
+        # Its real failure mode is `step_cap` at 40%: it gathers evidence compulsively and never
+        # commits (`list_alerts` five times in a row). Reports no cost, hence prices=False, and it
+        # is a relay, so `served_as` is the only claim about what answered — which is why `name`
+        # carries the provider.
+        Provider("unikey", "https://www.getunikey.ai/v1/chat/completions",
+                 "UNIKEY_API_KEY", prices=False),
     )
 }
 

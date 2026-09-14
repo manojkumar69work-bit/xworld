@@ -463,8 +463,8 @@ def test_the_tool_use_classifier_never_raises_on_a_body_it_cannot_read(junk):
 
 
 def test_every_provider_is_reachable_and_distinctly_identified():
-    """Four endpoints, one wire format. The only thing allowed to differ is the Provider record."""
-    assert set(PROVIDERS) == {"openrouter", "nvidia", "groq", "cavoti"}
+    """Five endpoints, one wire format. The only thing allowed to differ is the Provider record."""
+    assert set(PROVIDERS) == {"openrouter", "nvidia", "groq", "cavoti", "unikey"}
     for name, p in PROVIDERS.items():
         assert p.url.startswith("https://") and p.url.endswith("/chat/completions")
         assert p.env.endswith("_API_KEY")
