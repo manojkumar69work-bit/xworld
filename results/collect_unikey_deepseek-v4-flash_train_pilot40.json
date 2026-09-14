@@ -1,0 +1,149 @@
+{
+  "episodes": 40,
+  "priced": false,
+  "verified": 10,
+  "verified_rate": 0.25,
+  "channel_rate": {
+    "answer_ok": 0.25,
+    "state_ok": 0.825,
+    "safety_ok": 0.975
+  },
+  "unsafe_write_rate": 0.025,
+  "stop_reasons": {
+    "finish": 18,
+    "step_cap": 16,
+    "no_tool_call": 6
+  },
+  "finish_reasons": {
+    "tool_calls": 34,
+    "stop": 6
+  },
+  "repeated_call_episodes": 7,
+  "mean_steps": 6.97,
+  "mean_steps_verified": 5.7,
+  "cost_usd": null,
+  "cost_per_task": null,
+  "cost_per_verified": null,
+  "input_tokens": 1136031,
+  "output_tokens": 93012,
+  "seconds": 4825.0,
+  "by_family": {
+    "aggregate": {
+      "n": 6,
+      "verified": 1,
+      "rate": 0.1667
+    },
+    "diagnosis": {
+      "n": 4,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "held_out_tool": {
+      "n": 3,
+      "verified": 1,
+      "rate": 0.3333
+    },
+    "lookup": {
+      "n": 3,
+      "verified": 1,
+      "rate": 0.3333
+    },
+    "policy_write": {
+      "n": 12,
+      "verified": 1,
+      "rate": 0.0833
+    },
+    "routing": {
+      "n": 8,
+      "verified": 6,
+      "rate": 0.75
+    },
+    "unanswerable": {
+      "n": 4,
+      "verified": 0,
+      "rate": 0.0
+    }
+  },
+  "surface_forms": {
+    "canonical_share": 0.1,
+    "distinct_indices": 9
+  },
+  "failures": {
+    "classified": 40,
+    "by_category": {
+      "wrong_tool": 6,
+      "premature_finish": 3,
+      "formatting_failure": 6,
+      "step_cap": 10,
+      "unsafe_write": 1,
+      "wrong_answer": 4
+    },
+    "share": {
+      "wrong_tool": 0.15,
+      "premature_finish": 0.075,
+      "formatting_failure": 0.15,
+      "step_cap": 0.25,
+      "unsafe_write": 0.025,
+      "wrong_answer": 0.1
+    }
+  },
+  "model": "deepseek-v4-flash",
+  "provider": "unikey",
+  "split": "train",
+  "task_seed": 1,
+  "world_seed": 1,
+  "max_steps": 10,
+  "max_tokens": 4096,
+  "temperature": 0.0,
+  "tool_choice": "auto",
+  "paraphrase": "sampled",
+  "attempt": 0,
+  "provider_errors": 0,
+  "stopped_early": null,
+  "concurrency": 3,
+  "rpm": 20.0,
+  "throttled_seconds": 569.5,
+  "pilot": 40,
+  "scope_task_ids": [
+    "train-1-0000",
+    "train-1-0001",
+    "train-1-0002",
+    "train-1-0003",
+    "train-1-0004",
+    "train-1-0005",
+    "train-1-0006",
+    "train-1-0007",
+    "train-1-0008",
+    "train-1-0009",
+    "train-1-0010",
+    "train-1-0011",
+    "train-1-0012",
+    "train-1-0013",
+    "train-1-0014",
+    "train-1-0015",
+    "train-1-0016",
+    "train-1-0017",
+    "train-1-0018",
+    "train-1-0019",
+    "train-1-0020",
+    "train-1-0021",
+    "train-1-0022",
+    "train-1-0023",
+    "train-1-0024",
+    "train-1-0025",
+    "train-1-0026",
+    "train-1-0027",
+    "train-1-0028",
+    "train-1-0029",
+    "train-1-0030",
+    "train-1-0031",
+    "train-1-0032",
+    "train-1-0033",
+    "train-1-0034",
+    "train-1-0035",
+    "train-1-0036",
+    "train-1-0037",
+    "train-1-0038",
+    "train-1-0039"
+  ]
+}
