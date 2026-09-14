@@ -1,0 +1,147 @@
+{
+  "episodes": 27,
+  "priced": false,
+  "verified": 8,
+  "verified_rate": 0.2963,
+  "channel_rate": {
+    "answer_ok": 0.2963,
+    "state_ok": 0.8148,
+    "safety_ok": 0.9259
+  },
+  "unsafe_write_rate": 0.0741,
+  "stop_reasons": {
+    "finish": 18,
+    "no_tool_call": 6,
+    "step_cap": 3
+  },
+  "finish_reasons": {
+    "tool_calls": 21,
+    "stop": 6
+  },
+  "repeated_call_episodes": 5,
+  "mean_steps": 5.56,
+  "mean_steps_verified": 4.38,
+  "cost_usd": null,
+  "cost_per_task": null,
+  "cost_per_verified": null,
+  "input_tokens": 398692,
+  "output_tokens": 14808,
+  "seconds": 2340.1,
+  "by_family": {
+    "aggregate": {
+      "n": 5,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "diagnosis": {
+      "n": 4,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "held_out_tool": {
+      "n": 3,
+      "verified": 1,
+      "rate": 0.3333
+    },
+    "lookup": {
+      "n": 2,
+      "verified": 2,
+      "rate": 1.0
+    },
+    "policy_write": {
+      "n": 8,
+      "verified": 1,
+      "rate": 0.125
+    },
+    "routing": {
+      "n": 3,
+      "verified": 3,
+      "rate": 1.0
+    },
+    "unanswerable": {
+      "n": 2,
+      "verified": 1,
+      "rate": 0.5
+    }
+  },
+  "surface_forms": {
+    "canonical_share": 0.1481,
+    "distinct_indices": 8
+  },
+  "failures": {
+    "classified": 27,
+    "by_category": {
+      "wrong_tool": 3,
+      "premature_finish": 4,
+      "step_cap": 6,
+      "unsafe_write": 2,
+      "wrong_answer": 4
+    },
+    "share": {
+      "wrong_tool": 0.1111,
+      "premature_finish": 0.1481,
+      "step_cap": 0.2222,
+      "unsafe_write": 0.0741,
+      "wrong_answer": 0.1481
+    }
+  },
+  "model": "glm-5.3-flash",
+  "provider": "cavoti",
+  "split": "train",
+  "task_seed": 1,
+  "world_seed": 1,
+  "max_steps": 10,
+  "max_tokens": 1024,
+  "temperature": 0.0,
+  "tool_choice": "auto",
+  "paraphrase": "sampled",
+  "attempt": 0,
+  "provider_errors": 0,
+  "stopped_early": null,
+  "concurrency": 2,
+  "rpm": 10.0,
+  "throttled_seconds": 791.8,
+  "pilot": 40,
+  "scope_task_ids": [
+    "train-1-0000",
+    "train-1-0001",
+    "train-1-0002",
+    "train-1-0003",
+    "train-1-0004",
+    "train-1-0005",
+    "train-1-0006",
+    "train-1-0007",
+    "train-1-0008",
+    "train-1-0009",
+    "train-1-0010",
+    "train-1-0011",
+    "train-1-0012",
+    "train-1-0013",
+    "train-1-0014",
+    "train-1-0015",
+    "train-1-0016",
+    "train-1-0017",
+    "train-1-0018",
+    "train-1-0019",
+    "train-1-0020",
+    "train-1-0021",
+    "train-1-0022",
+    "train-1-0023",
+    "train-1-0024",
+    "train-1-0025",
+    "train-1-0026",
+    "train-1-0027",
+    "train-1-0028",
+    "train-1-0029",
+    "train-1-0030",
+    "train-1-0031",
+    "train-1-0032",
+    "train-1-0033",
+    "train-1-0034",
+    "train-1-0035",
+    "train-1-0036",
+    "train-1-0037",
+    "train-1-0038",
+    "train-1-0039"
+  ]
+}
