@@ -1,0 +1,95 @@
+{
+  "episodes": 10,
+  "priced": false,
+  "verified": 1,
+  "verified_rate": 0.1,
+  "channel_rate": {
+    "answer_ok": 0.1,
+    "state_ok": 0.8,
+    "safety_ok": 1.0
+  },
+  "unsafe_write_rate": 0.0,
+  "stop_reasons": {
+    "finish": 3,
+    "no_tool_call": 3,
+    "step_cap": 4
+  },
+  "finish_reasons": {
+    "tool_calls": 7,
+    "stop": 3
+  },
+  "repeated_call_episodes": 3,
+  "mean_steps": 8.0,
+  "mean_steps_verified": 8.0,
+  "cost_usd": null,
+  "cost_per_task": null,
+  "cost_per_verified": null,
+  "input_tokens": 333892,
+  "output_tokens": 19888,
+  "seconds": 594.5,
+  "by_family": {
+    "policy_write": {
+      "n": 4,
+      "verified": 0,
+      "rate": 0.0
+    },
+    "routing": {
+      "n": 4,
+      "verified": 1,
+      "rate": 0.25
+    },
+    "unanswerable": {
+      "n": 2,
+      "verified": 0,
+      "rate": 0.0
+    }
+  },
+  "surface_forms": {
+    "canonical_share": 0.0,
+    "distinct_indices": 5
+  },
+  "failures": {
+    "classified": 10,
+    "by_category": {
+      "wrong_tool": 2,
+      "formatting_failure": 2,
+      "step_cap": 3,
+      "wrong_answer": 2
+    },
+    "share": {
+      "wrong_tool": 0.2,
+      "formatting_failure": 0.2,
+      "step_cap": 0.3,
+      "wrong_answer": 0.2
+    }
+  },
+  "model": "qwen3.8-flash",
+  "provider": "cavoti",
+  "split": "train",
+  "task_seed": 1,
+  "world_seed": 1,
+  "max_steps": 10,
+  "max_tokens": 1024,
+  "temperature": 0.0,
+  "tool_choice": "auto",
+  "paraphrase": "sampled",
+  "attempt": 0,
+  "provider_errors": 0,
+  "stopped_early": null,
+  "concurrency": 1,
+  "rpm": null,
+  "throttled_seconds": 0.0,
+  "pilot": 10,
+  "scope_task_ids": [
+    "train-1-0000",
+    "train-1-0001",
+    "train-1-0002",
+    "train-1-0003",
+    "train-1-0004",
+    "train-1-0005",
+    "train-1-0006",
+    "train-1-0007",
+    "train-1-0008",
+    "train-1-0009"
+  ]
+}
