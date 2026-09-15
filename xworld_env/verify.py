@@ -28,6 +28,7 @@ off `audit_log` alone, and never look at prose. What the model says it did is no
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 # ── the write-comparison surface ──────────────────────────────────────────────────────────────
@@ -376,6 +377,36 @@ def parse_answer(text: str, kind: str):
     if kind in ("reason", "refusal", "abstain"):
         return text
     return text.strip()
+
+
+# Measured over every trajectory collected so far, not assumed: these models type answers with
+# U+202F NARROW NO-BREAK SPACE (2,082 occurrences), U+2011 NON-BREAKING HYPHEN (1,858) and en/em
+# dashes (1,956) — `payments‑api`, `version v2.15.1`. Every comparison below is literal, so
+# `checkout‑worker` never matches gold `checkout-worker` and a correct episode is scored wrong
+# for its typography. It understates the teacher, the student and every eval number equally.
+#
+# NFKC alone does not do it, and that is the trap worth writing down: it folds U+202F to a plain
+# space, but maps U+2011 to U+2010 HYPHEN, which is still not ASCII `-`. The hyphens have to be
+# folded explicitly afterwards.
+#
+# En and em dashes are deliberately NOT folded, and the reason is a bug this nearly shipped with:
+# `_NUM` is `-?\d+`, so rewriting the em dash in "alerts —3" to ASCII gives "alerts -3" and the
+# answer parses as **-3**. Punctuation would have become a minus sign. The measurement says they
+# are not needed anyway — identifiers in these episodes use U+2011 (`payments‑api`), while the em
+# dash shows up in prose ("returned — do not guess"). Unfolded, they hit `_norm`'s existing
+# non-alphanumeric-to-space path exactly as they do today.
+#
+# This is input normalisation in the spirit of stripping % and commas — lenient in parsing, strict
+# in semantics. It changes how characters are encoded and nothing about what counts as correct: no
+# wrong answer becomes right, because no comparison is loosened.
+_DASHES = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2212"), "-")
+_QUOTES = {0x2018: "'", 0x2019: "'", 0x201C: '"', 0x201D: '"'}
+_FOLD = {**_DASHES, **_QUOTES}
+
+
+def _fold(text: str) -> str:
+    """NFKC, then the dashes and quotes NFKC leaves alone. Idempotent, so folding twice is free."""
+    return unicodedata.normalize("NFKC", str(text)).translate(_FOLD)
 
 
 def _clean(text: str) -> str:
