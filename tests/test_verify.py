@@ -156,6 +156,16 @@ def test_a_non_breaking_hyphen_is_still_a_hyphen(by_kind):
     assert parse_answer("scaled by \u22123", "number") == -3.0    # a real minus still is one
 
 
+def test_an_em_dash_is_punctuation_and_never_a_minus_sign(by_kind):
+    """The bug the fold nearly shipped with. `_NUM` is `-?\\d+`, so folding the em dash in
+    "alerts —3" to ASCII would parse the answer as -3. En and em dashes are therefore left alone;
+    the measurement says identifiers use U+2011 and the em dash only ever shows up in prose."""
+    assert parse_answer("alerts \u20143", "number") == 3.0
+    assert parse_answer("count\u20143", "number") == 3.0
+    assert parse_answer("alerts \u20133", "number") == 3.0
+    assert parse_answer("total: \u20145", "number") == 5.0
+
+
 def test_refusal_must_name_the_clause(by_kind):
     task = by_kind["refusal"][0]
     clause = task.gold["answer"]["clause"]
