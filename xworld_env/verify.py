@@ -370,6 +370,7 @@ _CONFIDENT_VALUE = re.compile(r"\d+(?:\.\d+)?\s*(?:%|ms|s\b|req|rps|qps|errors?|
 
 def parse_answer(text: str, kind: str):
     """Lenient extraction of a number / id-set / string from the model's prose."""
+    text = _fold(text)
     if kind == "number":
         return _parse_number(text)
     if kind == "id_set":
