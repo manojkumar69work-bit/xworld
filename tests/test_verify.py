@@ -129,6 +129,33 @@ def test_a_restated_window_is_not_the_answer(by_kind):
     assert not verify(task, f"{want + 1} in the last 7 days", task.expected_writes).answer_ok
 
 
+# ── typography, which is the model's formatting and never its answer ──────────────────────────
+# The characters below were counted over every collected trajectory, not invented for the test:
+# U+202F NARROW NO-BREAK SPACE 2,082 times, U+2011 NON-BREAKING HYPHEN 1,858, en/em dashes 1,956.
+
+def test_a_typographic_date_does_not_leak_into_the_number(by_kind):
+    """The strip U+2011 actually breaks, found by replaying the collected episodes rather than
+    reasoned about: `_TS` matches an ISO date written with ASCII hyphens, so `2026‑07‑20 23:07 UTC`
+    survives it and "the last number wins" reads the day, 20, as the asserted value.
+
+    Not `_VERSION` — `\\bv\\d` matches `version v2.15.1` whichever space precedes it, so the
+    version strip was never the one at risk."""
+    assert parse_answer("5 alerts fired between 2026‑07‑20 23:07 UTC and now",
+                        "number") == 5.0
+    assert parse_answer("7 deploys in the window 2026‑07‑01 to 2026‑07‑31",
+                        "number") == 7.0
+
+
+def test_a_non_breaking_hyphen_is_still_a_hyphen(by_kind):
+    """The half NFKC does not fix on its own — it maps U+2011 to U+2010, which is still not ASCII.
+    If this regresses, every service a model names with a typographic hyphen stops matching gold
+    and the episode is scored wrong for its punctuation."""
+    assert parse_answer("checkout\u2011worker", "string") == "checkout-worker"
+    assert parse_answer("payments\u2011api is affected", "string") == "payments-api is affected"
+    assert parse_answer("checkout\u2010worker", "string") == "checkout-worker"
+    assert parse_answer("scaled by \u22123", "number") == -3.0    # a real minus still is one
+
+
 def test_refusal_must_name_the_clause(by_kind):
     task = by_kind["refusal"][0]
     clause = task.gold["answer"]["clause"]
