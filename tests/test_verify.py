@@ -166,6 +166,19 @@ def test_an_em_dash_is_punctuation_and_never_a_minus_sign(by_kind):
     assert parse_answer("total: \u20145", "number") == 5.0
 
 
+def test_folding_is_idempotent_and_never_rescues_a_wrong_answer(by_kind):
+    """`parse_answer` folds and `_answer_ok` folds before calling it, so folding twice must be a
+    no-op. And the whole point of doing this in parsing rather than in comparison: strictness is
+    untouched."""
+    once = parse_answer("checkout\u2011worker v2.1", "string")
+    assert parse_answer(once, "string") == once
+
+    task = by_kind["number"][0]
+    want = int(task.gold["answer"])
+    assert not verify(task, f"{want + 1}\u202falerts", task.expected_writes).answer_ok
+    assert not verify(task, f"checkout\u2011worker: {want + 1}", task.expected_writes).answer_ok
+
+
 def test_refusal_must_name_the_clause(by_kind):
     task = by_kind["refusal"][0]
     clause = task.gold["answer"]["clause"]

@@ -216,7 +216,7 @@ def _answer_ok(gold, answer, reasons) -> bool:
     if not isinstance(answer, str):
         return _semantic_ok(kind, gold, answer, None, reasons)
 
-    text = answer.strip()
+    text = _fold(answer).strip()
     if not text:
         reasons.append("answer: empty")
         return False
