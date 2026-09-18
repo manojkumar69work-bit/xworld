@@ -20,9 +20,12 @@ import types
 
 import pytest
 
+import xworld_env.tasks as T
+from distill.agent import Agent
 from distill.local import LocalModel, resolve
 from tests.test_prompt import ChatMLTok
 from xworld_env.tools import tool_schemas
+from xworld_env.world import World
 
 
 # ── the fake stack ────────────────────────────────────────────────────────────────────────────
@@ -127,3 +130,37 @@ def test_an_adapter_that_does_not_fit_is_refused(tmp_path, monkeypatch):
 def test_tool_choice_required_is_refused():
     with pytest.raises(ValueError, match="cannot force a tool call"):
         LocalModel("mlx-community/base", tool_choice="required")
+
+
+# ── the prompt the student is sampled on ──────────────────────────────────────────────────────
+def test_the_prompt_carries_the_template_encoding_not_the_wire_one(monkeypatch, schemas):
+    """The silent one. Wire-encoded arguments render as a quoted string inside the call, so the
+    student is sampled on text no training example contained and simply gets worse."""
+    seen: list = []
+    _install(monkeypatch, [call("get_service", service_id=4), call("finish", answer="done")],
+             seen=seen)
+    model = LocalModel("mlx-community/base")
+    world = World(seed=1)
+    task = T.generate(seed=1, n=4, split="train", world_seed=1)[0]
+    world.reset(seed=task.world_seed, now=task.now)
+    Agent(model, tools=schemas, max_steps=2).run(task, world)
+    world.close()
+
+    second = "".join(seen[1])
+    assert '"arguments": {"service_id": 4}' in second
+    assert '\\"service_id\\"' not in second
+
+
+def test_the_prompt_is_the_one_render_would_have_produced(monkeypatch, schemas):
+    """Not a resemblance: the same function, so the two cannot drift apart."""
+    from distill.prompt import as_template, build_messages, render
+
+    seen: list = []
+    _install(monkeypatch, [call("finish", answer="x")], seen=seen)
+    model = LocalModel("mlx-community/base")
+    task = T.generate(seed=1, n=4, split="train", world_seed=1)[0]
+    messages = build_messages(task)
+    model.complete(messages, schemas)
+
+    expected = render(as_template(messages), tok=model.tok, tools=schemas, for_training=False)
+    assert seen[0] == expected.ids
