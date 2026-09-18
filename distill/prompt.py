@@ -186,6 +186,63 @@ def trajectory_messages(traj, task, **kw) -> list[dict]:
     return to_messages(task, traj.steps, **kw)
 
 
+def as_template(messages) -> list[dict]:
+    """A WIRE-encoded conversation, re-encoded the way `to_messages` would have written it.
+
+    `agent.py` builds its history in the WIRE encoding and has to: `arguments` goes back to an
+    OpenAI-compatible endpoint as a JSON string, and the ids are whatever the provider issued. A
+    local model is handed that same history and renders it through the chat template itself, which
+    wants the TEMPLATE encoding — hand the template a JSON *string* and it renders the call as
+
+        {"name": "get_service", "arguments": "{\"service_id\": 4}"}
+
+    quoted, escaped, and nothing like the
+
+        {"name": "get_service", "arguments": {"service_id": 4}}
+
+    every training example carried. The student is then sampled on text it was never trained on.
+    Nothing raises, the loss curve is long finished, and the only symptom is a model that is worse
+    than the one that was trained. That is the failure this module exists to make impossible, so
+    the conversion lives here beside the two encodings it converts between.
+
+    Ids are renumbered through `call_id` for the same reason rather than passed through: the
+    templates that render them at all (Mistral validates the format) would otherwise show the
+    student a shape no training example used.
+
+    Arguments that will not parse are left as text. A call the model never managed to form is not
+    something this function is allowed to invent — `agent._parse` turns it into the
+    `malformed_call` step the episode is supposed to recover from, and repairing it here would
+    delete that signal one layer before it is read.
+    """
+    out: list[dict] = []
+    renamed: dict[str, str] = {}
+    n = 0
+    for msg in messages:
+        calls = msg.get("tool_calls") if msg.get("role") == "assistant" else None
+        if calls:
+            fresh = []
+            for call in calls:
+                fn = dict(call.get("function") or {})
+                args = fn.get("arguments")
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args or "{}")
+                    except ValueError:
+                        pass
+                cid = call_id(n)
+                n += 1
+                if call.get("id"):
+                    renamed[call["id"]] = cid
+                fresh.append({"id": cid, "type": "function",
+                              "function": {"name": fn.get("name"), "arguments": args}})
+            out.append({**msg, "tool_calls": fresh})
+        elif msg.get("role") == "tool" and msg.get("tool_call_id") in renamed:
+            out.append({**msg, "tool_call_id": renamed[msg["tool_call_id"]]})
+        else:
+            out.append(dict(msg))
+    return out
+
+
 # ── terminator discovery ──────────────────────────────────────────────────────────────────────
 def terminators(tok=None, *, rendered: str | None = None) -> dict:
     """What actually ends a turn and a tool call, for THIS tokenizer.

@@ -31,6 +31,7 @@ from distill.prompt import (
     TEMPLATE,
     WIRE,
     Rendered,
+    as_template,
     build,
     call_id,
     masked_preview,
@@ -429,6 +430,47 @@ def test_to_messages_rejects_an_unknown_encoding(episode):
     task, traj = episode
     with pytest.raises(AssertionError):
         to_messages(task, traj.steps, encoding="jsonl")
+
+
+def test_as_template_reproduces_the_encoding_training_used(episode):
+    """The whole point, as an equality rather than a resemblance: a conversation that reached the
+    loop in the wire encoding renders to the same message list `to_messages` would have written."""
+    task, traj = episode
+    assert as_template(to_messages(task, traj.steps, encoding=WIRE)) == to_messages(
+        task, traj.steps, encoding=TEMPLATE)
+
+
+def test_as_template_renumbers_ids_and_the_results_that_answer_them():
+    """A provider's ids are its own. Templates that render them would otherwise show the student a
+    shape no training example carried, and a tool result must keep pointing at its call."""
+    wire = [{"role": "user", "content": "u"},
+            {"role": "assistant", "content": None,
+             "tool_calls": [{"id": "call_abc123", "type": "function",
+                             "function": {"name": "get_service",
+                                          "arguments": '{"service_id": 4}'}}]},
+            {"role": "tool", "tool_call_id": "call_abc123", "name": "get_service",
+             "content": "{}"}]
+    out = as_template(wire)
+
+    assert out[1]["tool_calls"][0]["id"] == call_id(0)
+    assert out[1]["tool_calls"][0]["function"]["arguments"] == {"service_id": 4}
+    assert out[2]["tool_call_id"] == call_id(0)
+    assert out[0] == wire[0]
+
+
+def test_as_template_leaves_arguments_it_cannot_parse_as_text():
+    """A call the model never managed to form is not this function's to invent — `agent._parse`
+    owns that, and repairing it here would delete the error-recovery signal one layer early."""
+    out = as_template([{"role": "assistant", "content": None,
+                        "tool_calls": [{"id": "x", "type": "function",
+                                        "function": {"name": "f", "arguments": '{"a": '}}]}])
+    assert out[0]["tool_calls"][0]["function"]["arguments"] == '{"a": '
+
+
+def test_as_template_does_not_touch_a_conversation_already_in_it(episode):
+    task, traj = episode
+    msgs = to_messages(task, traj.steps, encoding=TEMPLATE)
+    assert as_template(msgs) == msgs
 
 
 # ── terminators and stop strings ──────────────────────────────────────────────────────────────
