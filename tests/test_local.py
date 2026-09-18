@@ -239,3 +239,53 @@ def test_reasoning_before_a_call_is_kept_as_content(monkeypatch, schemas):
 
     assert reply.text == "I should look the service up first."
     assert [c["name"] for c in reply.tool_calls] == ["get_service"]
+
+
+# ── the KV cache ──────────────────────────────────────────────────────────────────────────────
+def test_the_cache_holds_exactly_the_prompt_after_a_turn(monkeypatch, schemas):
+    """Generated tokens are trimmed back off: the next prompt extends the conversation, not the
+    generation, and `agent.py` re-encodes the call before it comes back."""
+    caches = _install(monkeypatch, [call("finish", answer="x")])
+    model = LocalModel("mlx-community/base")
+    messages = [{"role": "user", "content": "hi"}]
+    model.complete(messages, schemas)
+
+    assert caches[0].offset == len(model._cached)
+    assert model._cached == model.tok.encode(
+        model.tok.apply_chat_template(messages, tools=schemas, add_generation_prompt=True))
+
+
+def test_the_cache_is_reused_only_on_an_exact_token_prefix(monkeypatch, schemas):
+    """Two turns of one episode reuse it; an unrelated conversation must not."""
+    seen: list = []
+    _install(monkeypatch, [call("get_service", service_id=4), call("finish", answer="done"),
+                           call("get_service", service_id=9)], seen=seen)
+    model = LocalModel("mlx-community/base")
+    world = World(seed=1)
+    task = T.generate(seed=1, n=4, split="train", world_seed=1)[0]
+    world.reset(seed=task.world_seed, now=task.now)
+    Agent(model, tools=schemas, max_steps=2).run(task, world)
+
+    # Turn 2 fed only what turn 1 did not already cover.
+    assert len(seen[1]) < len(seen[0])
+    assert model.stats["cache_resets"] == 0
+    assert model.summary()["prompt_tokens_reused"] > 0
+
+    # A different episode shares no prefix past the system turn, so the cache goes.
+    other = T.generate(seed=1, n=4, split="train", world_seed=1)[2]
+    world.reset(seed=other.world_seed, now=other.now)
+    Agent(model, tools=schemas, max_steps=1).run(other, world)
+    world.close()
+    assert model.stats["cache_resets"] == 1
+
+
+def test_a_cache_that_cannot_be_trimmed_is_dropped(monkeypatch, schemas):
+    """Unknown contents are not reusable contents."""
+    _install(monkeypatch, [call("finish", answer="x"), call("finish", answer="y")],
+             trimmable=False)
+    model = LocalModel("mlx-community/base")
+    model.complete([{"role": "user", "content": "hi"}], schemas)
+
+    assert model._cache is None and model._cached == []
+    model.complete([{"role": "user", "content": "hi"}], schemas)
+    assert model.summary()["prompt_tokens_reused"] == 0
