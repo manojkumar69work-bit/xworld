@@ -10,7 +10,7 @@ machine.
 
 It is a sibling of `ChatModel` rather than a subclass because they share none of the same
 problems. `ChatModel` is retries, rate limits, provider quirks and who reports a price. This is a
-tokenizer and a chat template. What they share is the interface, which is the only
+tokenizer, a chat template and a KV cache. What they share is the interface, which is the only
 thing `agent.py` was ever allowed to see.
 
 **Everything about the template is asked, not assumed.** The prompt comes from
@@ -147,9 +147,12 @@ class LocalModel:
         self.emission: dict | None = None
         self.stops: list[str] = []
 
+        self._cache = None
+        self._cached: list[int] = []
         self.stats = {"base": self.base, "adapter": str(self.adapter_dir or ""),
-                      "calls": 0, "prompt_tokens": 0,
-                      "generated_tokens": 0, "generate_seconds": 0.0, "peak_gb": 0.0}
+                      "calls": 0, "prompt_tokens": 0, "processed_tokens": 0,
+                      "generated_tokens": 0, "generate_seconds": 0.0,
+                      "cache_resets": 0, "peak_gb": 0.0}
 
     # ── the interface ────────────────────────────────────────────────────────────────────────
     def _emission(self, tools) -> dict:
@@ -180,11 +183,13 @@ class LocalModel:
         fmt = self._emission(tools)
         prompt = render(as_template(messages), tok=self.tok, tools=tools, for_training=False)
         ids = list(prompt.ids)
+        suffix, reused = self._prefill(ids)
 
         text, generated, reason = "", 0, None
         started = time.perf_counter()
-        for chunk in stream_generate(self.model, self.tok, mx.array(ids),
-                                     max_tokens=self.max_tokens, sampler=self.sampler):
+        for chunk in stream_generate(self.model, self.tok, mx.array(suffix),
+                                     max_tokens=self.max_tokens, sampler=self.sampler,
+                                     prompt_cache=self._cache):
             text += chunk.text
             generated = chunk.generation_tokens
             reason = chunk.finish_reason
@@ -195,17 +200,23 @@ class LocalModel:
                 reason = None
                 break
         elapsed = time.perf_counter() - started
+        self._settle(ids)
 
         prose, calls = parse_tool_calls(text, tool_call_end=fmt["close"],
                                         args_key=fmt["args_key"], open_tag=fmt["open"])
 
         self.stats["calls"] += 1
         self.stats["prompt_tokens"] += len(ids)
+        self.stats["processed_tokens"] += len(suffix)
         self.stats["generated_tokens"] += generated
         self.stats["generate_seconds"] += elapsed
 
         usage = {"prompt_tokens": len(ids), "completion_tokens": generated,
                  "model": self.name, "priced": False}
+        if reused:
+            # The same field a hosted provider reports its own prompt caching under, so
+            # `agent._accumulate` records it without knowing which kind of cache it was.
+            usage["prompt_tokens_details"] = {"cached_tokens": reused}
 
         return Reply(text=prose, tool_calls=self._wire(calls), usage=usage,
                      raw_message=self._message(prose, calls),
@@ -217,6 +228,57 @@ class LocalModel:
 
     # ── the prompt cache ─────────────────────────────────────────────────────────────────────
     # Worth having: the loop re-renders the whole conversation every turn, so a 6-step episode
+    # would prefill the same growing prefix six times, and prompt processing is most of the wall
+    # clock on a 300-task run. Worth proving: a cache that is reused when it should not be feeds
+    # the model a context that is not the one it was handed, which changes the answer and raises
+    # nothing. So the reuse is decided by comparing TOKEN ids, not by assuming the template's
+    # prefix-monotonicity carries through the tokenizer — the same standard `_boundaries` holds
+    # the mask to.
+    def _prefill(self, ids: list[int]) -> tuple[list[int], int]:
+        """Split the prompt into (what still has to be processed, what the cache already holds)."""
+        from mlx_lm.models.cache import make_prompt_cache
+
+        reuse = len(self._cached)
+        if self._cache is None or reuse >= len(ids) or ids[:reuse] != self._cached:
+            # Also the identical-prompt case (`reuse >= len(ids)`): there would be nothing left to
+            # feed, and starting over is cheaper than trimming a cache to make room for a token it
+            # already holds.
+            if self._cache is not None:
+                self.stats["cache_resets"] += 1
+            self._cache = make_prompt_cache(self.model)
+            self._cached = []
+            return ids, 0
+        return ids[reuse:], reuse
+
+    def _settle(self, ids: list[int]) -> None:
+        """Cut the generated tokens back off the cache, so it holds exactly this turn's prompt.
+
+        The next prompt extends the conversation, not the generation: `agent.py` re-encodes the
+        call it executed and the template re-renders the turn, so the tokens the model just wrote
+        are NOT guaranteed to be the tokens that come back. Keeping them would leave the cache one
+        exact-prefix check away from being thrown out on every turn — and, if that check were ever
+        weakened, would be the way a stale generation leaked into the next context.
+
+        The amount to trim is read off the cache's own offset rather than counted from what was
+        generated, because how many tokens a break mid-stream leaves behind is `mlx_lm`'s business
+        and has changed before.
+        """
+        from mlx_lm.models.cache import can_trim_prompt_cache, trim_prompt_cache
+
+        want = len(ids)
+        offset = getattr(self._cache[0], "offset", None) if self._cache else None
+        if offset is None or (offset > want and not can_trim_prompt_cache(self._cache)):
+            self._cache, self._cached = None, []
+            return
+        if offset > want:
+            trim_prompt_cache(self._cache, offset - want)
+        if getattr(self._cache[0], "offset", None) != want:
+            # Whatever the cache now holds, it is not this prompt. Nothing is recoverable from a
+            # cache whose contents are unknown.
+            self._cache, self._cached = None, []
+            return
+        self._cached = ids
+
     # ── the shapes `agent.py` expects ────────────────────────────────────────────────────────
     def _wire(self, calls: list[dict]) -> list[dict]:
         """`Reply.tool_calls`, arguments left exactly as the model wrote them (see `Reply`)."""

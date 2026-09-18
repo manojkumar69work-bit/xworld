@@ -29,6 +29,18 @@ from xworld_env.world import World
 
 
 # ── the fake stack ────────────────────────────────────────────────────────────────────────────
+class FakeCache:
+    """A KV cache that only knows how long it is, which is all `_settle` reads off it."""
+
+    def __init__(self, trimmable: bool = True):
+        self.offset = 0
+        self.trimmable = trimmable
+
+    def trim(self, n: int) -> int:
+        self.offset -= n
+        return n
+
+
 class FakeModel:
     layers = [object()] * 4
 
@@ -45,24 +57,33 @@ class FakeModel:
         return self
 
 
-def _install(monkeypatch, script: list[str], *, seen: list | None = None):
+def _install(monkeypatch, script: list[str], *, trimmable: bool = True, seen: list | None = None):
     """Install a fake mlx stack that emits `script`, one entry per `complete()` call.
 
     Generations arrive in several segments, because the real detokenizer yields them that way and
     a terminator that straddles two of them is exactly the case a chunk-at-a-time search misses.
     """
-    def stream_generate(model, tokenizer, prompt, max_tokens=256, sampler=None):
+    caches: list[FakeCache] = []
+
+    def stream_generate(model, tokenizer, prompt, max_tokens=256, sampler=None, prompt_cache=None):
         if seen is not None:
             seen.append(list(prompt))
         text = script.pop(0)
+        cache = prompt_cache[0]
+        cache.offset += len(prompt)
         pieces = [text[i:i + 7] for i in range(0, len(text), 7)]
         n = 0
         for piece in pieces:
             n += 1
+            cache.offset += 1
             yield types.SimpleNamespace(text=piece, generation_tokens=n, finish_reason=None,
                                         peak_memory=1.25)
         yield types.SimpleNamespace(text="", generation_tokens=n, finish_reason="stop",
                                     peak_memory=1.25)
+
+    def make_prompt_cache(model):
+        caches.append(FakeCache(trimmable))
+        return [caches[-1]]
 
     mods = {
         "mlx": types.ModuleType("mlx"),
@@ -71,6 +92,8 @@ def _install(monkeypatch, script: list[str], *, seen: list | None = None):
         "mlx_lm": types.ModuleType("mlx_lm"),
         "mlx_lm.generate": types.ModuleType("mlx_lm.generate"),
         "mlx_lm.sample_utils": types.ModuleType("mlx_lm.sample_utils"),
+        "mlx_lm.models": types.ModuleType("mlx_lm.models"),
+        "mlx_lm.models.cache": types.ModuleType("mlx_lm.models.cache"),
         "mlx_lm.tuner": types.ModuleType("mlx_lm.tuner"),
         "mlx_lm.tuner.utils": types.ModuleType("mlx_lm.tuner.utils"),
     }
@@ -84,9 +107,13 @@ def _install(monkeypatch, script: list[str], *, seen: list | None = None):
     mods["mlx_lm"].generate = mods["mlx_lm.generate"]
     mods["mlx_lm.generate"].stream_generate = stream_generate
     mods["mlx_lm.sample_utils"].make_sampler = lambda temp=0.0: None
+    mods["mlx_lm.models.cache"].make_prompt_cache = make_prompt_cache
+    mods["mlx_lm.models.cache"].can_trim_prompt_cache = lambda cache: cache[0].trimmable
+    mods["mlx_lm.models.cache"].trim_prompt_cache = lambda cache, n: next(c.trim(n) for c in cache)
     mods["mlx_lm.tuner.utils"].linear_to_lora_layers = lambda *a, **kw: None
     for name, module in mods.items():
         monkeypatch.setitem(sys.modules, name, module)
+    return caches
 
 
 def call(name: str, **arguments) -> str:
