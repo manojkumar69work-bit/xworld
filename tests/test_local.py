@@ -1,0 +1,129 @@
+"""Tests for the local runner.
+
+CI installs `.[dev]`, not `.[mlx]`, and a suite that needed Metal would not run at all — so
+`distill/local.py` imports every mlx symbol inside the function that uses it and the fakes below
+stand in for the whole stack. That is not a way of avoiding the test. Nothing worth pinning here is
+a fact about mlx: what the student is *sampled on*, what a generation is read back as, and when a
+KV cache may be reused are all decisions this file makes, and all three fail silently when they are
+wrong — a mismatched prompt or a stale cache produces a worse model, not an error.
+
+The tokenizer is `test_prompt.ChatMLTok`, imported rather than copied. It is the same template
+shape the mask is proved against, and a second fake ChatML would be a second opinion about the one
+thing both modules have to agree on.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import types
+
+import pytest
+
+from distill.local import LocalModel, resolve
+from tests.test_prompt import ChatMLTok
+from xworld_env.tools import tool_schemas
+
+
+# ── the fake stack ────────────────────────────────────────────────────────────────────────────
+class FakeModel:
+    layers = [object()] * 4
+
+    def eval(self):
+        return self
+
+    def freeze(self):
+        return self
+
+    def trainable_parameters(self):
+        return {}
+
+    def load_weights(self, path, strict=True):
+        return self
+
+
+def _install(monkeypatch, script: list[str], *, seen: list | None = None):
+    """Install a fake mlx stack that emits `script`, one entry per `complete()` call.
+
+    Generations arrive in several segments, because the real detokenizer yields them that way and
+    a terminator that straddles two of them is exactly the case a chunk-at-a-time search misses.
+    """
+    def stream_generate(model, tokenizer, prompt, max_tokens=256, sampler=None):
+        if seen is not None:
+            seen.append(list(prompt))
+        text = script.pop(0)
+        pieces = [text[i:i + 7] for i in range(0, len(text), 7)]
+        n = 0
+        for piece in pieces:
+            n += 1
+            yield types.SimpleNamespace(text=piece, generation_tokens=n, finish_reason=None,
+                                        peak_memory=1.25)
+        yield types.SimpleNamespace(text="", generation_tokens=n, finish_reason="stop",
+                                    peak_memory=1.25)
+
+    mods = {
+        "mlx": types.ModuleType("mlx"),
+        "mlx.core": types.ModuleType("mlx.core"),
+        "mlx.utils": types.ModuleType("mlx.utils"),
+        "mlx_lm": types.ModuleType("mlx_lm"),
+        "mlx_lm.generate": types.ModuleType("mlx_lm.generate"),
+        "mlx_lm.sample_utils": types.ModuleType("mlx_lm.sample_utils"),
+        "mlx_lm.tuner": types.ModuleType("mlx_lm.tuner"),
+        "mlx_lm.tuner.utils": types.ModuleType("mlx_lm.tuner.utils"),
+    }
+    mods["mlx.core"].array = lambda x: x
+    mods["mlx.core"].random = types.SimpleNamespace(seed=lambda s: None)
+    mods["mlx.core"].load = lambda path: {}
+    mods["mlx"].core = mods["mlx.core"]
+    mods["mlx"].utils = mods["mlx.utils"]
+    mods["mlx.utils"].tree_flatten = lambda tree: list(tree.items())
+    mods["mlx_lm"].load = lambda repo: (FakeModel(), ChatMLTok())
+    mods["mlx_lm"].generate = mods["mlx_lm.generate"]
+    mods["mlx_lm.generate"].stream_generate = stream_generate
+    mods["mlx_lm.sample_utils"].make_sampler = lambda temp=0.0: None
+    mods["mlx_lm.tuner.utils"].linear_to_lora_layers = lambda *a, **kw: None
+    for name, module in mods.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+
+def call(name: str, **arguments) -> str:
+    """One generation carrying a well-formed call, in the shape ChatMLTok renders."""
+    return ("<tool_call>\n" + json.dumps({"name": name, "arguments": arguments})
+            + "\n</tool_call>")
+
+
+@pytest.fixture
+def schemas():
+    return tool_schemas()
+
+
+# ── what is being evaluated ───────────────────────────────────────────────────────────────────
+def test_resolve_reads_the_base_out_of_the_adapter_config(tmp_path):
+    (tmp_path / "adapter_config.json").write_text(json.dumps({"model": "mlx-community/base"}))
+    assert resolve(str(tmp_path)) == ("mlx-community/base", tmp_path)
+
+
+def test_resolve_treats_anything_else_as_a_base_repo(tmp_path):
+    assert resolve("mlx-community/Qwen2.5-1.5B-Instruct-4bit") == (
+        "mlx-community/Qwen2.5-1.5B-Instruct-4bit", None)
+    # A directory with no adapter in it is not half an adapter.
+    assert resolve(str(tmp_path)) == (str(tmp_path), None)
+
+
+def test_an_adapter_that_does_not_fit_is_refused(tmp_path, monkeypatch):
+    """`load_weights(strict=False)` would accept it in silence and score the base model."""
+    _install(monkeypatch, [])
+    (tmp_path / "adapter_config.json").write_text(json.dumps(
+        {"model": "mlx-community/base", "layers": -1, "rank": 16, "alpha": 32.0,
+         "dropout": 0.0, "keys": ["self_attn.q_proj"]}))
+    (tmp_path / "adapters.safetensors").write_text("")
+    sys.modules["mlx.core"].load = lambda path: {"layers.0.self_attn.q_proj.lora_a": object()}
+    sys.modules["mlx.utils"].tree_flatten = lambda tree: []
+
+    with pytest.raises(SystemExit, match="does not fit this model"):
+        LocalModel(str(tmp_path))
+
+
+def test_tool_choice_required_is_refused():
+    with pytest.raises(ValueError, match="cannot force a tool call"):
+        LocalModel("mlx-community/base", tool_choice="required")
