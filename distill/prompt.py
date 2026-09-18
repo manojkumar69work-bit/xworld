@@ -40,6 +40,7 @@ proved rather than assumed — `_boundaries` raises if a span boundary falls ins
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 
 # ── terminators ───────────────────────────────────────────────────────────────────────────────
@@ -560,3 +561,103 @@ def emission(tok, tools=None) -> dict:
             "close": terminators(tok, rendered=emitted)["tool_call_end"],
             "args_key": arguments_key(emitted),
             "eos": terminators(tok, rendered=emitted)["eos"]}
+
+
+def _json_objects(text: str):
+    """Yield `(start, end, obj)` for each balanced, parseable JSON object in `text`.
+
+    Brace-counting rather than a regex, because every tool call in this environment nests at least
+    one object and a non-greedy `\\{.*?\\}` truncates `{"arguments": {"replicas": 4}}` at the inner
+    brace — which is the `malformed_call` the parser was supposed to prevent, manufactured by the
+    parser. Quotes and escapes are tracked for the same reason: a `reason` argument containing a
+    `}` is ordinary, and `page_oncall` messages contain them.
+    """
+    i = 0
+    while (start := text.find("{", i)) >= 0:
+        depth, in_string, escaped, end = 0, False, False, -1
+        for j in range(start, len(text)):
+            char = text[j]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+                continue
+            if char == '"':
+                in_string = True
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    end = j + 1
+                    break
+        if end < 0:
+            return                      # nothing after this can close either
+        try:
+            obj = json.loads(text[start:end])
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict):
+            yield start, end, obj
+            i = end
+        else:
+            i = start + 1
+
+
+# A call the model started and did not finish: the name is readable, the arguments are not. Matched
+# only after the balanced scan has found nothing, never before it.
+_NAME_FIELD = re.compile(r'"name"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)"')
+
+
+def parse_tool_calls(text: str, *, tool_call_end: str | None = None,
+                     args_key: str = "arguments",
+                     open_tag: str | None = None) -> tuple[str | None, list[dict]]:
+    """A generation → `(prose, [{"name": ..., "arguments": ...}, ...])`.
+
+    The arguments come back **exactly as the model wrote them** — a dict when the object parsed, the
+    raw text when it did not — which is the contract `models.Reply` already states and the reason
+    `agent._parse` is the one place a parse failure becomes a step. This function decides *whether
+    the model attempted a call*, never whether the call was any good.
+
+    Three outcomes, and the line between the first two is a headline number:
+
+      * **A call.** A balanced JSON object carrying a name. Anything before it is prose the model
+        wrote on the way there, which is where a thinking model's reasoning lands.
+      * **An attempted call** — a name is readable but no object closed, because the answer ran into
+        `max_tokens` mid-argument. Returned as a call whose arguments are the raw text, so it lands
+        as `malformed_call`: a step the episode can recover from, with the truncated text handed
+        back to the model in `received`. That is what a hosted provider does with the same
+        generation, and it is the reason a local run's error-recovery signal is comparable to a
+        collected one. Dropping it to `no_tool_call` instead would end the episode and move a
+        formatting failure into the one bucket that is supposed to mean the model answered in prose.
+      * **No call.** Prose, and the episode ends on it (decision 1 in `agent.py`: no nudging).
+
+    `tool_call_end` is where a turn stops, so anything past it belongs to a turn the sampler should
+    not have let happen; it is cut before parsing rather than parsed and discarded.
+    """
+    if tool_call_end and (cut := text.find(tool_call_end)) >= 0:
+        text = text[:cut]
+
+    calls, first_at = [], len(text)
+    for start, _, obj in _json_objects(text):
+        name = obj.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        if not calls:
+            first_at = start
+        calls.append({"name": name, "arguments": obj.get(args_key, {})})
+
+    if not calls and (match := _NAME_FIELD.search(text)):
+        # The object never closed. Hand back the text from the brace that opened it, so the error
+        # the model sees quotes what it actually wrote.
+        brace = text.rfind("{", 0, match.start())
+        first_at = brace if brace >= 0 else match.start()
+        calls.append({"name": match.group(1), "arguments": text[first_at:]})
+
+    prose = text[:first_at]
+    if open_tag and prose.rstrip().endswith(open_tag.rstrip()):
+        prose = prose.rstrip()[:-len(open_tag.rstrip())]
+    return prose.strip() or None, calls
