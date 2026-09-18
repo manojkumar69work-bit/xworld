@@ -76,8 +76,10 @@ SPLIT_SIZES = {"train": 600, "rl": 200, "test": 300}
 #
 # So the two halves of the leaderboard currently describe different models, and joining them into
 # one `base_models.csv` row per model is not yet honest. Settling that means either extending the
-# tokenizer bench to these ids, or running these four locally under MLX. Recorded here so the gap
-# is a known open decision and not a silent inconsistency in a published table.
+# tokenizer bench to these ids, or running these four locally under MLX — which `local:` now makes
+# possible against the same tasks and the same summary, so the second option is a run rather than
+# a build. Recorded here so the gap stays a known open decision and not a silent inconsistency in
+# a published table.
 ROSTERS = {
     "candidates": [
         ("openrouter", "mistralai/ministral-3b-2512"),        # 3B — the spec's sweet spot
