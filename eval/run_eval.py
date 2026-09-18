@@ -28,6 +28,11 @@ Three deliberate refusals:
 
 Cost note: `--budget-usd` is checked before each episode, same as collection. NVIDIA and Groq report
 no cost at all, so a run against them records `priced: false` rather than a confident $0.00.
+
+`local:<repo or adapter dir>` runs the student on this machine through `distill.local` instead of
+over HTTP — the only way Part 4's adapter gets a task success number, since val loss is not one.
+It is spelled like a provider because it is one from here: the thing that varies between a teacher
+and the student is what sits behind `complete()`, and nothing else in this file needs to know.
 """
 
 from __future__ import annotations
@@ -164,6 +169,21 @@ def by_step_depth(trajs: list[Trajectory], depths: dict) -> dict:
             for d, (n, v) in sorted(buckets.items())}
 
 
+# Not in `PROVIDERS`: that table is HTTP endpoints — a URL, an env var, and whether the provider
+# quotes a price. A local model has none of those, and giving it a fake row so the membership test
+# passed would put an entry in the table that `ChatModel` would happily try to POST to.
+LOCAL = "local"
+
+
+def client_for(provider: str, model: str, args):
+    """The one place a `provider:model` spec becomes something with a `complete()`."""
+    if provider == LOCAL:
+        from distill.local import LocalModel
+        return LocalModel(model, temperature=args.temperature, max_tokens=args.max_tokens)
+    return ChatModel(model, provider=provider, temperature=args.temperature,
+                     max_tokens=args.max_tokens, tool_choice="auto")
+
+
 def run_model(provider: str, model: str, tasks: list, scope: list, args) -> dict:
     """One model over the scope. Resumable, budget-capped, and it never dies on one bad episode."""
     # The phrasing goes in the filename for the same reason `tool_choice` does in collection: the
@@ -182,8 +202,7 @@ def run_model(provider: str, model: str, tasks: list, scope: list, args) -> dict
     print(f"  {len(scope)} tasks in scope, {len(scope) - len(todo)} already run, "
           f"{len(todo)} to go")
 
-    client = ChatModel(model, provider=provider, temperature=args.temperature,
-                       max_tokens=args.max_tokens, tool_choice="auto")
+    client = client_for(provider, model, args)
     world = World(seed=args.world_seed)
     fresh: list[Trajectory] = []
     spent, stopped, errors = 0.0, None, []
@@ -235,6 +254,11 @@ def run_model(provider: str, model: str, tasks: list, scope: list, args) -> dict
                by_step_depth=by_step_depth(trajs, {t.task_id: t.expected_steps for t in tasks}),
                provider_errors=len(errors), stopped_early=stopped,
                errors=errors[:10])
+    if hasattr(client, "summary"):
+        # Decode throughput, prompt-cache hit rate and peak memory — the columns a hosted row
+        # cannot have and the leaderboard's `tok/s` and `RAM @ 4-bit` need. Only for the episodes
+        # this process ran: resumed ones were decoded by an earlier run on an unknown machine.
+        row["local"] = client.summary()
     return row
 
 
@@ -242,7 +266,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--models", nargs="+", default=["candidates"],
-                    help=f"a roster name ({', '.join(ROSTERS)}) or provider:model pairs")
+                    help=f"a roster name ({', '.join(ROSTERS)}), provider:model pairs, or "
+                         f"local:<mlx repo or adapter dir> to run a student on this machine")
     ap.add_argument("--zero-shot", action="store_true",
                     help="label the run as untrained base models; Part 3's bake-off")
     ap.add_argument("--split", default="test",
@@ -281,7 +306,8 @@ def main() -> None:
             targets.extend(ROSTERS[spec])
         elif ":" in spec:
             provider, model = spec.split(":", 1)
-            assert provider in PROVIDERS, f"unknown provider {provider!r}; have {sorted(PROVIDERS)}"
+            assert provider in PROVIDERS or provider == LOCAL, (
+                f"unknown provider {provider!r}; have {sorted([*PROVIDERS, LOCAL])}")
             targets.append((provider, model))
         else:
             sys.exit(f"--models: {spec!r} is neither a roster ({', '.join(ROSTERS)}) nor a "
