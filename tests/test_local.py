@@ -10,6 +10,9 @@ wrong — a mismatched prompt or a stale cache produces a worse model, not an er
 The tokenizer is `test_prompt.ChatMLTok`, imported rather than copied. It is the same template
 shape the mask is proved against, and a second fake ChatML would be a second opinion about the one
 thing both modules have to agree on.
+
+`test_an_episode_runs_end_to_end` drives the real `Agent` against the real `World`. The generations
+are scripted, everything downstream of them is not.
 """
 
 from __future__ import annotations
@@ -289,3 +292,26 @@ def test_a_cache_that_cannot_be_trimmed_is_dropped(monkeypatch, schemas):
     assert model._cache is None and model._cached == []
     model.complete([{"role": "user", "content": "hi"}], schemas)
     assert model.summary()["prompt_tokens_reused"] == 0
+
+
+# ── the whole thing ───────────────────────────────────────────────────────────────────────────
+def test_an_episode_runs_end_to_end_through_the_agent_loop(monkeypatch, schemas):
+    """The loop, the real tools and the real verifier — only the generations are scripted."""
+    _install(monkeypatch, [call("search_services", query="payments"),
+                           call("finish", answer="payments-api is service 1")])
+    model = LocalModel("mlx-community/base")
+    world = World(seed=1)
+    task = T.generate(seed=1, n=4, split="train", world_seed=1)[0]
+    world.reset(seed=task.world_seed, now=task.now)
+    traj = Agent(model, tools=schemas, max_steps=4).run(task, world)
+    world.close()
+
+    assert [s["call"]["name"] for s in traj.steps] == ["search_services", "finish"]
+    assert traj.steps[0]["result"]["ok"] is True
+    assert traj.usage["stop"] == "finish"
+    assert traj.usage["priced"] is False
+    assert traj.usage["model_calls"] == 2
+    assert traj.usage["input_tokens"] > 0
+    assert traj.model == "local:mlx-community/base"
+    # Never forced, ever: `no_tool_call` is a category the student is scored on.
+    assert traj.usage["tool_choice"] == "auto"
