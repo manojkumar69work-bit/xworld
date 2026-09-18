@@ -1,5 +1,5 @@
 .PHONY: install test world exemplars pilot collect chunk summary dataset taxonomy tokenizer leaderboard \
-        sft sft-cuda rl eval route bench clean
+        sft sft-cuda rl eval eval-local route bench clean
 
 install:
 	pip install -e ".[distill,dev]"
@@ -105,6 +105,27 @@ rl:
 # Part 5 / 10 — evaluation on the frozen 300-task set
 eval:
 	python -m eval.run_eval --split test_frozen
+
+# Part 5 — the student, on this machine. STUDENT_MODEL is either an MLX repo id (the untrained
+# base, for the row the SFT delta is measured against) or an adapter directory written by
+# `make sft` — one token, because it is also what the run is filed under. Deliberately NOT the
+# same variable as `route`'s STUDENT, which is a collected run rather than a model.
+#
+# Two things to know before pointing this at the frozen 300:
+#   - It is the only way a trained adapter gets a task success number. `results/runs.csv` carries
+#     val loss and says in its own header that val loss is not the metric.
+#   - It is long and it is sustained Metal load, which this machine heat-soaks under (see
+#     train_sft_mlx's --throttle). Bound the session with `--pilot N` and resume: the output file
+#     is keyed on task ids, so a second run picks up exactly what the first did not reach.
+#
+# `python -u` because this is watched: block-buffered stdout piped to a log hides the per-episode
+# line until the process exits, which looks exactly like a hang.
+STUDENT_MODEL ?=
+
+eval-local:
+	@test -n "$(STUDENT_MODEL)" || \
+		(echo "set STUDENT_MODEL=<mlx repo id or adapters/<run>>; see distill/local.py" && false)
+	python -u -m eval.run_eval --split test_frozen --models local:$(STUDENT_MODEL)
 
 # Part 7  — routing / escalation sweep. Free: replays trajectories already on disk, calls no
 # model. STUDENT is required; TEACHER is what turns blended success from null into a measurement,
