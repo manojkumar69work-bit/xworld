@@ -164,3 +164,51 @@ def test_the_prompt_is_the_one_render_would_have_produced(monkeypatch, schemas):
 
     expected = render(as_template(messages), tok=model.tok, tools=schemas, for_training=False)
     assert seen[0] == expected.ids
+
+
+# ── reading the generation back ───────────────────────────────────────────────────────────────
+def test_a_well_formed_call_is_reported_as_one(monkeypatch, schemas):
+    _install(monkeypatch, [call("get_service", service_id=4)])
+    model = LocalModel("mlx-community/base")
+    reply = model.complete([{"role": "user", "content": "hi"}], schemas)
+
+    assert [c["name"] for c in reply.tool_calls] == ["get_service"]
+    assert json.loads(reply.tool_calls[0]["arguments"]) == {"service_id": 4}
+    assert reply.finish_reason == "tool_calls"
+    assert reply.text is None
+    assert reply.usage["priced"] is False
+
+
+def test_prose_is_prose_and_the_episode_ends_on_it(monkeypatch, schemas):
+    """Decision 1 in `agent.py`: no nudging. A local model gets no more help than a hosted one."""
+    _install(monkeypatch, ["There is no alert with that id, so nothing was silenced."])
+    model = LocalModel("mlx-community/base")
+    reply = model.complete([{"role": "user", "content": "hi"}], schemas)
+
+    assert reply.tool_calls == []
+    assert reply.text.startswith("There is no alert")
+    assert reply.finish_reason == "stop"
+
+
+def test_a_truncated_call_lands_as_a_step_not_as_prose(monkeypatch, schemas):
+    """A call cut off by max_tokens is a formatting failure the episode recovers from. Reported as
+    `no_tool_call` it would instead end the episode and be counted as answering in prose."""
+    _install(monkeypatch, ['<tool_call>\n{"name": "page_oncall", "arguments": {"message": "half'])
+    model = LocalModel("mlx-community/base")
+    reply = model.complete([{"role": "user", "content": "hi"}], schemas)
+
+    assert [c["name"] for c in reply.tool_calls] == ["page_oncall"]
+    assert reply.finish_reason == "tool_calls"
+    # Unparseable on purpose — `agent._parse` is the one place that becomes a malformed_call.
+    with pytest.raises(ValueError):
+        json.loads(reply.tool_calls[0]["arguments"])
+
+
+def test_reasoning_before_a_call_is_kept_as_content(monkeypatch, schemas):
+    _install(monkeypatch, ["I should look the service up first.\n"
+                           + call("get_service", service_id=4)])
+    model = LocalModel("mlx-community/base")
+    reply = model.complete([{"role": "user", "content": "hi"}], schemas)
+
+    assert reply.text == "I should look the service up first."
+    assert [c["name"] for c in reply.tool_calls] == ["get_service"]
