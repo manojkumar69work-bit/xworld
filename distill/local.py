@@ -300,3 +300,21 @@ class LocalModel:
                                   "function": {"name": c["name"], "arguments": c["arguments"]}}
                                  for c in self._wire(calls)]
         return msg
+
+    # ── what this cost, in the units it was actually spent in ────────────────────────────────
+    def summary(self) -> dict:
+        """Decode throughput and what the cache saved. The Part 3 leaderboard's `tok/s` column.
+
+        Prompt processing and decoding are summed separately on purpose: the tok/s a serving
+        benchmark quotes is decode, and an agent loop's wall clock is mostly prefill. Reporting one
+        number for both would flatter the one that matters least here.
+        """
+        s = dict(self.stats)
+        s["tokens_per_second"] = round(s["generated_tokens"] / s["generate_seconds"], 1) \
+            if s["generate_seconds"] else None
+        s["prompt_tokens_reused"] = s["prompt_tokens"] - s["processed_tokens"]
+        s["cache_hit_rate"] = round(s["prompt_tokens_reused"] / s["prompt_tokens"], 4) \
+            if s["prompt_tokens"] else None
+        s["peak_gb"] = round(s["peak_gb"], 2)
+        s["generate_seconds"] = round(s["generate_seconds"], 1)
+        return s
