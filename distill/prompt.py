@@ -478,3 +478,85 @@ def masked_preview(r: Rendered, tok, *, width: int = 96) -> str:
               f"terminators_trained={r.terminators_trained}\n")
     lines = [body[i:i + width] for i in range(0, len(body), width)]
     return header + "\n".join(lines)
+
+
+# ── what the model writes back ────────────────────────────────────────────────────────────────
+# The inverse direction, and it belongs here for the reason everything else does: a local runner
+# that parsed generations with its own idea of the format would be a second opinion about the
+# template, and the first one it disagreed with would look like the student failing to call tools.
+#
+# `to_messages` says what a tool call looks like going in. These say what it looks like coming
+# back out, discovered from the same template rather than written down per model family.
+
+# The probe. Its content is irrelevant and its *shape* is not: a real tool name and a nested
+# argument object, so the rendered call exercises the delimiters and the nesting that a parser has
+# to survive. Rendered through `to_messages`, so the probe cannot drift from the serialization.
+_PROBE_PROMPT = "probe"
+_PROBE_STEP = {"call": {"name": "search_services", "arguments": {"query": "checkout"}},
+               "result": {"ok": True}}
+
+
+def emitted_turn(tok, tools=None) -> str:
+    """Exactly what the model is trained to write for one tool call, per THIS template.
+
+    Same trick the mask uses, for the same reason: render the turn with the generation prompt and
+    without it, and the difference is the span the model is responsible for — by the template's own
+    definition rather than by a hand-written `"<|im_start|>assistant\\n"` that is right for Qwen and
+    wrong for Mistral.
+
+    What comes back is the ground truth for three separate questions a runner would otherwise
+    guess at: which delimiter opens a call, which one closes it (`terminators`), and which key
+    holds the arguments (`arguments_key`). Qwen renders
+
+        <tool_call>\\n{"name": ..., "arguments": {...}}\\n</tool_call><|im_end|>\\n
+
+    and Llama 3.2 renders a bare JSON object with no delimiter at all. Both fall out of this string.
+    """
+    msgs = to_messages(_PROBE_PROMPT, [_PROBE_STEP], encoding=TEMPLATE)
+    gen = _render(tok, msgs[:2], tools, generation_prompt=True)
+    full = _render(tok, msgs[:3], tools)
+    if not full.startswith(gen):
+        raise ValueError(
+            "this template's generation prompt is not a prefix of the assistant turn that "
+            "follows it, so what the model is expected to emit cannot be isolated. It is the same "
+            "condition `render` reports as aligned=False, and it makes the training text and the "
+            "inference prompt two different things.")
+    return full[len(gen):]
+
+
+def arguments_key(emitted: str) -> str:
+    """`"arguments"` or `"parameters"` — whichever this template actually rendered.
+
+    Not a normalisation and not an alias table: it is read off the probe, so a family that names
+    the field differently is handled without a branch, and a family that names it something else
+    again fails loudly here instead of quietly parsing every call as argument-less.
+    """
+    for key in ("arguments", "parameters"):
+        if f'"{key}"' in emitted:
+            return key
+    raise ValueError(f"no argument field found in the template's own rendered tool call: "
+                     f"{emitted[:200]!r}")
+
+
+def emission(tok, tools=None) -> dict:
+    """Everything a runner needs to read this template's generations back, discovered in one place.
+
+    Composed rather than separate calls for the same reason `terminators()` returns a record: a
+    runner that discovered the closing delimiter and the argument key from two different renders
+    could hold two answers about one template, and the mismatch would present as the student
+    failing to call tools.
+
+    `open` is whatever the template puts between the generation prompt and the call's first brace —
+    `"<tool_call>\n"` on Qwen, `""` on a family that emits a bare object. It is protocol, not
+    content, which is why it is stripped from the prose a generation is reported to have written.
+    """
+    emitted = emitted_turn(tok, tools)
+    brace = emitted.find("{")
+    if brace < 0:
+        raise ValueError(f"this template renders a tool call with no JSON object in it, so a "
+                         f"generation cannot be read back as a call: {emitted[:200]!r}")
+    return {"emitted": emitted,
+            "open": emitted[:brace],
+            "close": terminators(tok, rendered=emitted)["tool_call_end"],
+            "args_key": arguments_key(emitted),
+            "eos": terminators(tok, rendered=emitted)["eos"]}

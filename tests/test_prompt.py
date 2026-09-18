@@ -34,6 +34,8 @@ from distill.prompt import (
     as_template,
     build,
     call_id,
+    emission,
+    emitted_turn,
     masked_preview,
     render,
     stop_sequences,
@@ -553,6 +555,38 @@ def test_rendered_reports_what_a_training_run_should_log(episode, tok):
     assert r.trained_tokens == sum(r.mask) > 0
     assert [s.index for s in r.spans] == list(range(len(r.spans)))
     assert sum(1 for s in r.spans if s.trained) == len(traj.steps)
+
+
+# ── the reverse direction: what the model writes back ─────────────────────────────────────────
+def test_emission_is_read_off_the_template_not_configured(tok):
+    """Every field here is a guess in most agent harnesses and a measurement in this one."""
+    e = emission(tok, tool_schemas())
+    assert e["open"] == "<tool_call>\n"
+    assert e["close"] == "</tool_call>"
+    assert e["args_key"] == "arguments"
+    assert e["eos"] == EOS
+    assert e["emitted"].startswith(e["open"]) and e["close"] in e["emitted"]
+
+
+def test_emission_survives_a_family_that_names_the_field_differently():
+    class Parameters(ChatMLTok):
+        def apply_chat_template(self, messages, **kw):
+            return super().apply_chat_template(messages, **kw).replace('"arguments"',
+                                                                       '"parameters"')
+
+    assert emission(Parameters())["args_key"] == "parameters"
+
+
+def test_emission_refuses_a_template_whose_turn_cannot_be_isolated():
+    """The same condition `render` reports as aligned=False: what the model is expected to write
+    cannot be separated from what it is handed, so nothing below can be trusted to parse it."""
+    class Thinking(ChatMLTok):
+        def apply_chat_template(self, messages, add_generation_prompt=False, **kw):
+            text = super().apply_chat_template(messages, **kw)
+            return text + "<|im_start|>assistant\n<think>\n" if add_generation_prompt else text
+
+    with pytest.raises(ValueError, match="not a prefix"):
+        emitted_turn(Thinking())
 
 
 # ── one run against a real tokenizer ──────────────────────────────────────────────────────────
