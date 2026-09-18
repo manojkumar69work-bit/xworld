@@ -37,6 +37,7 @@ from distill.prompt import (
     emission,
     emitted_turn,
     masked_preview,
+    parse_tool_calls,
     render,
     stop_sequences,
     terminators,
@@ -587,6 +588,57 @@ def test_emission_refuses_a_template_whose_turn_cannot_be_isolated():
 
     with pytest.raises(ValueError, match="not a prefix"):
         emitted_turn(Thinking())
+
+
+def test_a_generation_round_trips_through_the_parser(tok, episode):
+    """What the template renders for a real call is what the parser reads back out of it."""
+    _, traj = episode
+    e = emission(tok, None)
+    for step in traj.steps:
+        rendered = e["emitted"]
+        one = rendered.replace('"search_services"', json.dumps(step["call"]["name"])).replace(
+            '{"query": "checkout"}', json.dumps(step["call"]["arguments"]))
+        prose, calls = parse_tool_calls(one, tool_call_end=e["close"], args_key=e["args_key"],
+                                        open_tag=e["open"])
+        assert prose is None
+        assert calls == [{"name": step["call"]["name"], "arguments": step["call"]["arguments"]}]
+
+
+def test_the_parser_survives_a_brace_inside_an_argument():
+    """A non-greedy regex truncates this at the inner brace and manufactures the malformed_call it
+    was supposed to prevent. `page_oncall` messages contain braces."""
+    text = '{"name": "page_oncall", "arguments": {"message": "p99 > {threshold}", "severity": 1}}'
+    _, calls = parse_tool_calls(text)
+    assert calls[0]["arguments"] == {"message": "p99 > {threshold}", "severity": 1}
+
+
+def test_the_parser_reports_no_call_for_prose():
+    prose, calls = parse_tool_calls("No action should be taken: the freeze is active.")
+    assert calls == []
+    assert prose.startswith("No action")
+
+
+def test_a_call_cut_off_mid_argument_keeps_its_name():
+    """The line between malformed_call and no_tool_call, and both are headline categories: one is
+    a step the episode recovers from, the other ends it."""
+    prose, calls = parse_tool_calls('<tool_call>\n{"name": "scale_service", "arguments": {"rep',
+                                   open_tag="<tool_call>\n")
+    assert [c["name"] for c in calls] == ["scale_service"]
+    assert calls[0]["arguments"].startswith('{"name": "scale_service"')
+    assert prose is None
+
+
+def test_anything_past_the_terminator_is_not_a_second_turn():
+    """A sampler that ran on would otherwise have its next turn read as a parallel call."""
+    text = ('{"name": "get_service", "arguments": {"service_id": 1}}</tool_call>'
+            '<tool_call>{"name": "finish", "arguments": {"answer": "no"}}')
+    _, calls = parse_tool_calls(text, tool_call_end="</tool_call>")
+    assert [c["name"] for c in calls] == ["get_service"]
+
+
+def test_an_argument_less_call_is_a_call():
+    _, calls = parse_tool_calls('{"name": "get_oncall"}')
+    assert calls == [{"name": "get_oncall", "arguments": {}}]
 
 
 # ── one run against a real tokenizer ──────────────────────────────────────────────────────────
