@@ -350,6 +350,12 @@ def main() -> None:
                 gloss += float(loss)
                 gtok += float(ntok)
                 grads = g if grads is None else _tree_add(grads, g)
+                # Force the running sum now. MLX is lazy and `mx.eval(loss, ntok)` above only
+                # forces the forward pass, so without this the backward graphs of all
+                # --grad-accum micro-batches stay live until opt.update and peak memory scales
+                # with the accumulation depth rather than staying flat. Numerically identical:
+                # this evaluates a sum that was going to be evaluated anyway, just later.
+                mx.eval(grads)
 
             if gtok <= 0:
                 continue
