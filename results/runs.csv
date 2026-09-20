@@ -1,0 +1,2 @@
+run,model,tag,examples,val_examples,rank,alpha,target,layers,lr,epochs,grad_accum,steps,trained_fraction,base_val_loss,train_loss,val_loss,subset_success,wall_clock_s,peak_gb,throttle,note
+train_r16_attn_lr0.0001_e2,mlx-community/Qwen2.5-1.5B-Instruct-4bit,train,153,11,16,32.0,attn,8,0.0001,2,8,40,0.0797,0.9204,0.4805,0.3383,,4472.4,19.07,0.5,"first real SFT run; layers 8, no grad checkpointing, 164-example post-unicode-fold dataset"
