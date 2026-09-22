@@ -1,5 +1,5 @@
 .PHONY: install test world exemplars pilot collect chunk summary dataset taxonomy tokenizer leaderboard \
-        sft sft-cuda rl eval eval-local route bench clean
+        sft sft-cuda rollout rl eval eval-local route bench clean
 
 install:
 	pip install -e ".[distill,dev]"
@@ -98,7 +98,42 @@ sft:
 sft-cuda:
 	python -m scripts.train_sft_cuda
 
-# Part 6  — RLVR
+# Part 6  — RLVR.
+#
+# `rollout` is the half that runs before anything is rented, and it is not optional: GRPO's
+# advantage is (r - group_mean) / group_std, so a task whose G rollouts all score the same
+# contributes no gradient at all. The fraction of the batch that is true of decides which rung of
+# the spec's fallback ladder the rented day starts on — filter the dead groups, rebuild the
+# curriculum, or pivot to DPO — and that fraction is a property of THIS checkpoint against THIS
+# task set. It cannot be guessed, and finding it out on a rented A10G is the expensive way.
+#
+# POLICY is the SFT adapter, never the base model: Part 6 starts from the checkpoint. TEMPERATURE
+# must be above zero or every group is identical by construction; 0.8 is a rollout setting, not an
+# eval setting, and the two are deliberately different numbers.
+#
+# Sustained Metal load, same as `sft` and `eval-local`: bound the session with STOP_AFTER groups
+# and stack THROTTLE on top, then resume — the output file holds whole groups, so a stopped run
+# loses nothing and a resumed one skips the tasks that already have G rollouts on disk.
+#
+# Re-scoring is free. `make rollout SHAPING=spec SCORE_ONLY=1` re-reads the same rollouts under the
+# invalid-call and over-step penalties without sampling anything, which is what makes the spec's
+# "add shaping terms one at a time and check the taxonomy between" cost a file read.
+POLICY ?=
+GROUP ?= 8
+TEMPERATURE ?= 0.8
+SHAPING ?= success-only
+STOP_AFTER ?=
+THROTTLE ?=
+SCORE_ONLY ?=
+
+rollout:
+	@test -n "$(POLICY)" || \
+		(echo "set POLICY=local:adapters/<run>; the SFT adapter, not the base model" && false)
+	python -u -m distill.rollout --model $(POLICY) --split rl --group-size $(GROUP) \
+		--temperature $(TEMPERATURE) --shaping $(SHAPING) \
+		$(if $(PILOT),--pilot $(PILOT),) $(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
+		$(if $(THROTTLE),--throttle $(THROTTLE),) $(if $(SCORE_ONLY),--score-only,)
+
 rl:
 	python -m scripts.train_grpo
 
