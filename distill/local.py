@@ -154,6 +154,22 @@ class LocalModel:
                       "generated_tokens": 0, "generate_seconds": 0.0,
                       "cache_resets": 0, "peak_gb": 0.0}
 
+    def reseed(self, seed: int) -> None:
+        """Re-pin the sampler between generations.
+
+        The constructor seeds once, which is all a single pass over a task set needs. A GRPO
+        rollout group is the case it does not cover: G samples of *one* task, where the spread
+        between them is the measurement, and where a resumed run has to redraw the same G samples
+        the first attempt would have. Seeding per rollout makes each one reproducible on its own
+        rather than only as the n-th draw of an unbroken process.
+
+        Global to MLX rather than per-model, because that is where `mlx.core`'s PRNG lives — so
+        this is not safe to interleave between two `LocalModel`s, which is one more reason
+        `complete` is documented as single-threaded.
+        """
+        import mlx.core as mx
+        mx.random.seed(seed)
+
     # ── the interface ────────────────────────────────────────────────────────────────────────
     def _emission(self, tools) -> dict:
         """The template's tool-call format, discovered from the tools the loop actually passes.
