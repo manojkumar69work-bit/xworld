@@ -41,3 +41,7 @@ data/trajectories/
 # the filter is a setting that changes — a committed copy is a copy someone trains on after the
 # filter has moved. results/sft_dataset_*.json records what each build contained.
 data/sft/
+
+# RL rollout groups: G episodes per task, so they grow G times faster than a collection run and
+# are regenerable from a seed. `results/rl_probe_*.json` and its CSV hold what they measured.
+data/rollouts/
