@@ -173,13 +173,19 @@ class WorldPool:
 
 
 def collect_one(task, model, world: World, *, max_steps: int,
-                paraphrase_seed: int = 0, attempt: int | None = 0) -> Trajectory:
+                paraphrase_seed: int = 0, attempt: int | None = 0,
+                source: str = "teacher") -> Trajectory:
     """One episode: reset, arm, run, verify. The caller owns the world and the retries.
 
     `attempt` selects the surface form: an int samples one of the task's paraphrases seeded off
     `(task_id, paraphrase_seed, attempt)`, and `None` pins the canonical prompt. Verification is
     unaffected either way — ground truth is a property of the task, not of how it was worded — so
     the phrasing varies without any channel becoming less exact.
+
+    `source` is stamped on the record. It defaults to `teacher` because collection is what this
+    script does, but the loop is shared — `distill/rollout.py` drives it with `student`, and an RL
+    rollout filed as a teacher episode would be eligible for the SFT filter that Part 4 runs over
+    `data/`. One label, written by the only thing that knows which it is.
     """
     index, _ = T.surface_form(task, seed=paraphrase_seed, attempt=attempt)
     task = T.with_surface_form(task, index)
@@ -191,7 +197,7 @@ def collect_one(task, model, world: World, *, max_steps: int,
     if task.failure_rate:
         world.arm_failures(task.task_id, attempt=0, rate=task.failure_rate)
 
-    traj = Agent(model, max_steps=max_steps, source="teacher").run(task, world)
+    traj = Agent(model, max_steps=max_steps, source=source).run(task, world)
     traj.surface_form = index
     return traj.with_verdict(verify(task, traj.steps, traj.diff))
 
