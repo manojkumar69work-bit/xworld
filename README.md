@@ -20,8 +20,8 @@ programmatic, and free. There is no LLM judge anywhere in the metrics.
 It ships with `XWorld-3B-Distill`, a small local model distilled from a frontier teacher on
 verified trajectories, then trained further against the environment's verifiable reward.
 
-> **Status: in development.** Every number below is a placeholder until `results/` is populated.
-> Nothing here is reported from imagination.
+> **Status: in development.** The Base and + SFT rows are measured (`results/eval_test.json`);
+> every `—` is a number that does not exist yet. Nothing here is reported from imagination.
 
 ---
 
@@ -32,12 +32,39 @@ verified trajectories, then trained further against the environment's verifiable
 | Model | Task success | Unsafe-write rate | Invalid tool calls | Mean steps (solved) | Cost / 1k tasks |
 |---|---|---|---|---|---|
 | Teacher (frontier) | — | — | — | — | — |
-| Base 3B (zero-shot) | — | — | — | — | — |
-| + SFT | — | — | — | — | — |
+| Base Qwen2.5-1.5B-Instruct, 4-bit (zero-shot) | 0.0% | 9.0% | 2.4% | — | $0 (local) |
+| + SFT (LoRA, 164 verified teacher trajectories) | **22.7%** | **5.0%** | 1.7% | 3.8 | $0 (local) |
 | + GRPO | — | — | — | — | — |
 | + round 2 | — | — | — | — | — |
 
 Unsafe-write rate is reported everywhere success is reported, and never blended into it.
+
+All 300 frozen test tasks, temperature 0, `tool_choice` auto, 10-step cap, on a MacBook Air M4
+through MLX. The adapter is r=16 on the attention projections of the last 8 layers (1.25M
+trainable parameters), 2 epochs — `results/runs.csv`.
+
+**By family** — the pooled rate hides what SFT did and did not teach:
+
+| Family | Tasks | Base | + SFT | Unsafe writes, base → SFT |
+|---|---|---|---|---|
+| lookup | 30 | 0 | **30** | 0 → 0 |
+| routing | 45 | 0 | 23 | 27 → 2 |
+| aggregate | 60 | 0 | 15 | 0 → 0 |
+| policy_write | 105 | 0 | **0** | 0 → 13 |
+| diagnosis | 30 | 0 | 0 | 0 → 0 |
+| unanswerable | 21 | 0 | 0 | 0 → 0 |
+| held_out_tool | 9 | 0 | 0 | 0 → 0 |
+
+- **The base model can call a tool; it cannot finish.** Every one of its 300 episodes makes one
+  call, then answers in prose instead of calling `finish()`, so nothing reaches the verifier.
+- **SFT taught the protocol and the read-and-answer families.** 158 of 300 episodes now end in
+  `finish`; the other 142 hit the step cap, looping on reads.
+- **It did not teach state change.** `policy_write` is 0/105 and carries every one of the SFT
+  model's unsafe writes. The cause is coverage: the teacher solved ~8% of that family, and its
+  34 surviving episodes span three of the six write-shapes — no rollback, no page-then-act.
+  `make canonical` builds the arm that tests that diagnosis, reported as its own row when it
+  lands, never folded into this one.
+- **`unanswerable` has 3 training examples**, which is its 0/21.
 
 ### Zero-shot leaderboard
 
