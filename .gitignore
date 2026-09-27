@@ -45,3 +45,7 @@ data/sft/
 # RL rollout groups: G episodes per task, so they grow G times faster than a collection run and
 # are regenerable from a seed. `results/rl_probe_*.json` and its CSV hold what they measured.
 data/rollouts/
+
+# Canonical demonstrations: replayed from task.solution in seconds by `make canonical`.
+# results/canonical_*.json records what each build contained, results/dev_*.json the held-out ids.
+data/canonical/

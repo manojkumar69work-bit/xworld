@@ -1,5 +1,5 @@
-.PHONY: install test world exemplars pilot collect chunk summary dataset taxonomy tokenizer leaderboard \
-        sft sft-cuda rollout rl eval eval-local route bench clean
+.PHONY: install test world exemplars pilot collect chunk summary dataset canonical dataset-canon taxonomy tokenizer leaderboard \
+        sft sft-cuda rollout rl eval eval-local eval-dev route bench clean
 
 install:
 	pip install -e ".[distill,dev]"
@@ -75,6 +75,21 @@ TOKENIZER ?=
 
 dataset:
 	python -m scripts.build_sft_dataset --split $(SPLIT) --recovery-share $(RECOVERY) \
+		$(if $(TOKENIZER),--tokenizer $(TOKENIZER),)
+
+# The canonical arm. The teacher's verified rate on policy_write is ~8% and the episodes it does
+# solve cover three of the family's six write-shapes, so the first SFT student scored 0/35 there.
+# `canonical` replays each task's own solution through the collection loop — labelled
+# source=canonical, never teacher — for policy_write tasks the teacher arm does not cover, and
+# carves the dev set that judges the result out of the same pool. Free: no model, no network.
+# The files live in data/canonical/, outside the default pool, so `dataset` stays teacher-only
+# and only `dataset-canon` (tag train_canon) mixes them in. Report the two as separate rows.
+canonical:
+	python -m scripts.build_canonical
+
+dataset-canon:
+	python -m scripts.build_sft_dataset --split train --tag train_canon \
+		--recovery-share $(RECOVERY) --extra-inputs data/canonical/policy_write_train.jsonl \
 		$(if $(TOKENIZER),--tokenizer $(TOKENIZER),)
 
 # Part 5  — the failure taxonomy over runs collected before it existed. Free: reads the logs on
@@ -161,6 +176,17 @@ eval-local:
 	@test -n "$(STUDENT_MODEL)" || \
 		(echo "set STUDENT_MODEL=<mlx repo id or adapters/<run>>; see distill/local.py" && false)
 	python -u -m eval.run_eval --split test_frozen --models local:$(STUDENT_MODEL)
+
+# The dev set a fix is judged on: train-split tasks no arm trains on, written by `make canonical`.
+# The frozen test set is looked at once per final model; iteration happens here. STUDENT_MODEL
+# takes several space-separated values, so every row lands in one results/eval_train_dev_*.json.
+DEV ?= results/dev_policy_write.json
+
+eval-dev:
+	@test -n "$(STUDENT_MODEL)" || \
+		(echo "set STUDENT_MODEL=<mlx repo id or adapters/<run>> [more ...]" && false)
+	python -u -m eval.run_eval --split train --task-ids $(DEV) \
+		--models $(addprefix local:,$(STUDENT_MODEL))
 
 # Part 7  — routing / escalation sweep. Free: replays trajectories already on disk, calls no
 # model. STUDENT is required; TEACHER is what turns blended success from null into a measurement,
