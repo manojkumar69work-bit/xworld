@@ -1,0 +1,81 @@
+{
+  "split": "train",
+  "tag": "train_canon",
+  "task_seed": 1,
+  "world_seed": 1,
+  "step_slack": 2,
+  "recovery_share_cap": 0.175,
+  "val_frac_requested": 0.1,
+  "fit": 218,
+  "val": 18,
+  "val_frac_realized": 0.0763,
+  "shape_groups": 120,
+  "val_is_shape_disjoint": true,
+  "examples": 236,
+  "tasks_covered": 236,
+  "tasks_in_split": 600,
+  "coverage": 0.3933,
+  "episodes_read": 967,
+  "by_source_file": {
+    "cavoti_glm-5.3-flash_train.jsonl": 53,
+    "cavoti_qwen3.8-flash_train.jsonl": 10,
+    "groq_openai-gpt-oss-120b_train.jsonl": 10,
+    "nvidia_550b_recheck_train.jsonl": 106,
+    "nvidia_lightning_tcreq_train.jsonl": 20,
+    "nvidia_lightning_train.jsonl": 20,
+    "nvidia_nvidia-nemotron-3-ultra-550b-a55b_train.jsonl": 10,
+    "nvidia_nvidia-nemotron-3.5-lightning-30b-a3b_train.jsonl": 599,
+    "openai_gpt-4o-mini_train.jsonl": 19,
+    "unikey_deepseek-v4-flash_train.jsonl": 8,
+    "unikey_deepseek_mt4096_train.jsonl": 40,
+    "policy_write_train.jsonl": 72
+  },
+  "rejected": {
+    "unverified": 585,
+    "superseded": 68,
+    "held_out_tool": 40,
+    "flailed": 38,
+    "recovery_capped": 0
+  },
+  "repaired_formatting": 213,
+  "by_model": {
+    "openai/gpt-4o-mini": 4,
+    "nvidia:nvidia/nemotron-3.5-lightning-30b-a3b": 131,
+    "cavoti:glm-5.3-flash": 9,
+    "nvidia:nvidia/nemotron-3-ultra-550b-a55b": 20,
+    "canonical": 72
+  },
+  "by_family": {
+    "policy_write": 106,
+    "routing": 44,
+    "unanswerable": 3,
+    "lookup": 45,
+    "aggregate": 20,
+    "diagnosis": 18
+  },
+  "by_expected_steps": {
+    "3": 44,
+    "4": 45,
+    "5": 73,
+    "6": 44,
+    "7": 17,
+    "8": 1,
+    "9": 11,
+    "10": 1
+  },
+  "mean_steps": 5.14,
+  "recovery": {
+    "kept": 16,
+    "available": 16,
+    "share": 0.0678,
+    "by_cause": {
+      "environment": 7,
+      "model": 9
+    }
+  },
+  "distinct_solutions": 127,
+  "distinct_prompts": 208,
+  "canonical_share": 0.178,
+  "tools_in_training_prompt": 16,
+  "tools_in_collection_prompt": 19
+}
