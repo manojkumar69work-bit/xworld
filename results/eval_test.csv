@@ -1,0 +1,3 @@
+model,episodes,verified_rate,unsafe_write_rate,valid_call_rate,invalid_call_rate,malformed_json,unknown_tool,missing_argument,wrong_type,no_tool_call_episodes,mean_steps,cost_per_task,top_failure
+local:mlx-community/Qwen2.5-1.5B-Instruct-4bit,100,0.0,0.05,0.9897,0.0103,1,0,0,0,100,1.0,None,bad_args
+local:adapters/train_r16_attn_lr0.0001_e2,100,0.18,0.07,0.9972,0.0028,2,0,0,0,0,7.28,None,loop
