@@ -477,6 +477,10 @@ def main() -> None:
     ap.add_argument("--split", default="train", choices=T.SPLITS)
     ap.add_argument("--inputs", type=Path, nargs="*", default=None,
                     help="trajectory files to pool (default: every non-eval file for the split)")
+    ap.add_argument("--extra-inputs", type=Path, nargs="*", default=[],
+                    help="pooled on top of --inputs or the default files. For sources that must "
+                         "never be picked up by default — `data/canonical/`, which is not "
+                         "teacher output and enters only the arm that names it")
     ap.add_argument("--tag", default=None, help="output name (default: the split)")
     ap.add_argument("--step-slack", type=int, default=2,
                     help="steps a verified episode may take beyond task.expected_steps before it "
@@ -500,7 +504,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=SFT)
     args = ap.parse_args()
 
-    files = inputs(args.split, args.inputs)
+    files = inputs(args.split, args.inputs) + list(args.extra_inputs)
     if not files:
         sys.exit(f"no trajectory files for split {args.split} in {DATA}")
 
