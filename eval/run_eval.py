@@ -277,6 +277,11 @@ def main() -> None:
     ap.add_argument("--n", type=int, default=None, help="tasks to generate (default: split size)")
     ap.add_argument("--pilot", type=int, default=None,
                     help="first N tasks — the same N for every model, so they sit one exam")
+    ap.add_argument("--task-ids", type=Path, default=None,
+                    help="JSON file with a `task_ids` list: score only those tasks. For dev sets "
+                         "carved from the train split (results/dev_*.json) — a fix is judged "
+                         "there, not on the frozen test set. Results are written under the file's "
+                         "stem so they never overwrite the split's own table")
     ap.add_argument("--budget-usd", type=float, default=None)
     ap.add_argument("--max-steps", type=int, default=10)
     ap.add_argument("--max-tokens", type=int, default=2048,
@@ -318,6 +323,12 @@ def main() -> None:
     n = args.n or SPLIT_SIZES[args.split]
     tasks = T.generate(seed=args.task_seed, n=n, split=args.split, world_seed=args.world_seed)
     scope = pilot_scope(tasks, args.pilot)
+    if args.task_ids:
+        wanted = set(json.loads(args.task_ids.read_text())["task_ids"])
+        scope = [t for t in scope if t.task_id in wanted]
+        missing = wanted - {t.task_id for t in scope}
+        assert not missing, (f"{len(missing)} ids in {args.task_ids} are not {args.split} tasks "
+                             f"(e.g. {sorted(missing)[:3]}) — wrong --split?")
 
     print(f"{len(targets)} model(s) × {len(scope)} {args.split} tasks, "
           f"temperature {args.temperature}, tool_choice auto, max_steps {args.max_steps}")
@@ -359,7 +370,8 @@ def main() -> None:
                "models": rows}
     args.out.mkdir(parents=True, exist_ok=True)
     tag = ("zero_shot" if args.zero_shot else args.split) + (
-        "" if args.paraphrase == "canonical" else f"_ph{args.attempt}")
+        "" if args.paraphrase == "canonical" else f"_ph{args.attempt}") + (
+        f"_{args.task_ids.stem}" if args.task_ids else "")
     (args.out / f"eval_{tag}.json").write_text(json.dumps(payload, indent=2) + "\n")
 
     # Part 3's deliverable. Two of the spec's five measurements are not here: RAM at 4-bit and
