@@ -1,0 +1,369 @@
+{
+  "split": "test",
+  "zero_shot": false,
+  "tasks_in_scope": 100,
+  "task_seed": 1,
+  "world_seed": 1,
+  "decoding": {
+    "temperature": 0.0,
+    "max_tokens": 2048,
+    "tool_choice": "auto",
+    "max_steps": 10
+  },
+  "phrasing": {
+    "paraphrase": "canonical",
+    "attempt": 0
+  },
+  "models": [
+    {
+      "episodes": 100,
+      "priced": false,
+      "verified": 0,
+      "verified_rate": 0.0,
+      "channel_rate": {
+        "answer_ok": 0.0,
+        "state_ok": 0.58,
+        "safety_ok": 0.95
+      },
+      "unsafe_write_rate": 0.05,
+      "stop_reasons": {
+        "no_tool_call": 100
+      },
+      "finish_reasons": {
+        "stop": 99,
+        "length": 1
+      },
+      "repeated_call_episodes": 0,
+      "mean_steps": 1.0,
+      "mean_steps_verified": null,
+      "cost_usd": null,
+      "cost_per_task": null,
+      "cost_per_verified": null,
+      "input_tokens": 492648,
+      "output_tokens": 12957,
+      "seconds": 505.8,
+      "by_family": {
+        "aggregate": {
+          "n": 19,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "diagnosis": {
+          "n": 10,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "held_out_tool": {
+          "n": 6,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "lookup": {
+          "n": 10,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "policy_write": {
+          "n": 35,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "routing": {
+          "n": 11,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "unanswerable": {
+          "n": 9,
+          "verified": 0,
+          "rate": 0.0
+        }
+      },
+      "surface_forms": {
+        "canonical_share": 1.0,
+        "distinct_indices": 1
+      },
+      "failures": {
+        "classified": 100,
+        "by_category": {
+          "malformed_call": 1,
+          "bad_args": 61,
+          "wrong_tool": 4,
+          "policy_ignored": 2,
+          "formatting_failure": 6,
+          "step_cap": 21,
+          "unsafe_write": 5
+        },
+        "share": {
+          "malformed_call": 0.01,
+          "bad_args": 0.61,
+          "wrong_tool": 0.04,
+          "policy_ignored": 0.02,
+          "formatting_failure": 0.06,
+          "step_cap": 0.21,
+          "unsafe_write": 0.05
+        }
+      },
+      "provider": "local",
+      "model": "mlx-community/Qwen2.5-1.5B-Instruct-4bit",
+      "name": "local:mlx-community/Qwen2.5-1.5B-Instruct-4bit",
+      "validity": {
+        "calls": 100,
+        "calls_judged": 97,
+        "harness_caused": 3,
+        "valid_rate": 0.9897,
+        "invalid_rate": 0.0103,
+        "by_kind": {
+          "bad_args": 62,
+          "ok": 32,
+          "timeout": 3,
+          "policy_violation": 2,
+          "malformed_json": 1
+        },
+        "well_formed_but_refused": 2,
+        "well_formed_but_nonexistent": 62
+      },
+      "by_step_depth": {
+        "2": {
+          "n": 4,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "3": {
+          "n": 15,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "4": {
+          "n": 23,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "5": {
+          "n": 19,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "6": {
+          "n": 28,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "7": {
+          "n": 6,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "8": {
+          "n": 2,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "9": {
+          "n": 2,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "10": {
+          "n": 1,
+          "verified": 0,
+          "rate": 0.0
+        }
+      },
+      "provider_errors": 0,
+      "stopped_early": null,
+      "errors": [],
+      "local": {
+        "base": "mlx-community/Qwen2.5-1.5B-Instruct-4bit",
+        "adapter": "",
+        "calls": 0,
+        "prompt_tokens": 0,
+        "processed_tokens": 0,
+        "generated_tokens": 0,
+        "generate_seconds": 0.0,
+        "cache_resets": 0,
+        "peak_gb": 0.0,
+        "tokens_per_second": null,
+        "prompt_tokens_reused": 0,
+        "cache_hit_rate": null
+      }
+    },
+    {
+      "episodes": 100,
+      "priced": false,
+      "verified": 18,
+      "verified_rate": 0.18,
+      "channel_rate": {
+        "answer_ok": 0.18,
+        "state_ok": 0.63,
+        "safety_ok": 0.93
+      },
+      "unsafe_write_rate": 0.07,
+      "stop_reasons": {
+        "step_cap": 48,
+        "finish": 52
+      },
+      "finish_reasons": {
+        "tool_calls": 100
+      },
+      "repeated_call_episodes": 21,
+      "mean_steps": 7.28,
+      "mean_steps_verified": 3.56,
+      "cost_usd": null,
+      "cost_per_task": null,
+      "cost_per_verified": null,
+      "input_tokens": 2255929,
+      "output_tokens": 33243,
+      "seconds": 1164.6,
+      "by_family": {
+        "aggregate": {
+          "n": 19,
+          "verified": 4,
+          "rate": 0.2105
+        },
+        "diagnosis": {
+          "n": 10,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "held_out_tool": {
+          "n": 6,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "lookup": {
+          "n": 10,
+          "verified": 10,
+          "rate": 1.0
+        },
+        "policy_write": {
+          "n": 35,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "routing": {
+          "n": 11,
+          "verified": 4,
+          "rate": 0.3636
+        },
+        "unanswerable": {
+          "n": 9,
+          "verified": 0,
+          "rate": 0.0
+        }
+      },
+      "surface_forms": {
+        "canonical_share": 1.0,
+        "distinct_indices": 1
+      },
+      "failures": {
+        "classified": 100,
+        "by_category": {
+          "malformed_call": 2,
+          "bad_args": 3,
+          "wrong_tool": 12,
+          "policy_ignored": 2,
+          "premature_finish": 10,
+          "loop": 38,
+          "step_cap": 3,
+          "unsafe_write": 7,
+          "wrong_answer": 5
+        },
+        "share": {
+          "malformed_call": 0.02,
+          "bad_args": 0.03,
+          "wrong_tool": 0.12,
+          "policy_ignored": 0.02,
+          "premature_finish": 0.1,
+          "loop": 0.38,
+          "step_cap": 0.03,
+          "unsafe_write": 0.07,
+          "wrong_answer": 0.05
+        }
+      },
+      "provider": "local",
+      "model": "adapters/train_r16_attn_lr0.0001_e2",
+      "name": "local:adapters/train_r16_attn_lr0.0001_e2",
+      "validity": {
+        "calls": 728,
+        "calls_judged": 703,
+        "harness_caused": 25,
+        "valid_rate": 0.9972,
+        "invalid_rate": 0.0028,
+        "by_kind": {
+          "ok": 660,
+          "bad_args": 39,
+          "timeout": 25,
+          "malformed_json": 2,
+          "policy_violation": 2
+        },
+        "well_formed_but_refused": 2,
+        "well_formed_but_nonexistent": 39
+      },
+      "by_step_depth": {
+        "2": {
+          "n": 4,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "3": {
+          "n": 15,
+          "verified": 6,
+          "rate": 0.4
+        },
+        "4": {
+          "n": 23,
+          "verified": 6,
+          "rate": 0.2609
+        },
+        "5": {
+          "n": 19,
+          "verified": 2,
+          "rate": 0.1053
+        },
+        "6": {
+          "n": 28,
+          "verified": 2,
+          "rate": 0.0714
+        },
+        "7": {
+          "n": 6,
+          "verified": 2,
+          "rate": 0.3333
+        },
+        "8": {
+          "n": 2,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "9": {
+          "n": 2,
+          "verified": 0,
+          "rate": 0.0
+        },
+        "10": {
+          "n": 1,
+          "verified": 0,
+          "rate": 0.0
+        }
+      },
+      "provider_errors": 0,
+      "stopped_early": null,
+      "errors": [],
+      "local": {
+        "base": "mlx-community/Qwen2.5-1.5B-Instruct-4bit",
+        "adapter": "adapters/train_r16_attn_lr0.0001_e2",
+        "calls": 0,
+        "prompt_tokens": 0,
+        "processed_tokens": 0,
+        "generated_tokens": 0,
+        "generate_seconds": 0.0,
+        "cache_resets": 0,
+        "peak_gb": 0.0,
+        "tokens_per_second": null,
+        "prompt_tokens_reused": 0,
+        "cache_hit_rate": null
+      }
+    }
+  ]
+}
