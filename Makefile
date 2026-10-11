@@ -149,8 +149,30 @@ rollout:
 		$(if $(PILOT),--pilot $(PILOT),) $(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
 		$(if $(THROTTLE),--throttle $(THROTTLE),) $(if $(SCORE_ONLY),--score-only,)
 
+# `rl` is GRPO itself, on this machine (scripts/train_grpo.py says why not a rented GPU). Same
+# POLICY, GROUP, TEMPERATURE and SHAPING as the probe, so the run starts from the numbers the probe
+# measured. CURRICULUM is the probe's per-task CSV when the probe read as rung 2. It checkpoints
+# every batch: STOP_AFTER bounds a session in batches and the next `make rl` resumes.
+#
+# LIVE is live groups per optimizer step, DRAWS the most tasks a batch may spend finding them. With
+# the SFT student failing every aggregate and policy_write group, most draws come back dead, so a
+# batch at the defaults (2 of 8) can update on fewer than LIVE groups or none — the step line says
+# NO UPDATE when it does. Raise DRAWS before LIVE: a dead group costs rollouts, not gradient.
+CURRICULUM ?=
+LR ?=
+KL ?=
+LIVE ?=
+DRAWS ?=
+
 rl:
-	python -m scripts.train_grpo
+	@test -n "$(POLICY)" || \
+		(echo "set POLICY=local:adapters/<run>; the SFT adapter, not the base model" && false)
+	python -u -m scripts.train_grpo --init $(POLICY) --group-size $(GROUP) \
+		--temperature $(TEMPERATURE) --shaping $(SHAPING) \
+		$(if $(CURRICULUM),--curriculum $(CURRICULUM),) $(if $(PILOT),--pilot $(PILOT),) \
+		$(if $(LR),--lr $(LR),) $(if $(KL),--kl-beta $(KL),) \
+		$(if $(LIVE),--tasks-per-step $(LIVE),) $(if $(DRAWS),--max-draws $(DRAWS),) \
+		$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) $(if $(THROTTLE),--throttle $(THROTTLE),)
 
 # Part 5 / 10 — evaluation on the frozen 300-task set
 eval:
