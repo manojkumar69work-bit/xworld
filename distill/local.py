@@ -149,6 +149,10 @@ class LocalModel:
 
         self._cache = None
         self._cached: list[int] = []
+        # The raw text of the last generation, before `parse_tool_calls` read it. Nothing here
+        # needs it; `scripts/train_grpo.py` does, to measure how often the turn it trains on is the
+        # turn the policy actually sampled rather than the loop's re-encoding of it.
+        self.last_text = ""
         self.stats = {"base": self.base, "adapter": str(self.adapter_dir or ""),
                       "calls": 0, "prompt_tokens": 0, "processed_tokens": 0,
                       "generated_tokens": 0, "generate_seconds": 0.0,
@@ -217,6 +221,7 @@ class LocalModel:
                 break
         elapsed = time.perf_counter() - started
         self._settle(ids)
+        self.last_text = text
 
         prose, calls = parse_tool_calls(text, tool_call_end=fmt["close"],
                                         args_key=fmt["args_key"], open_tag=fmt["open"])
